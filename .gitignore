@@ -1,0 +1,12 @@
+node_modules/
+dist/
+models-cache/
+test-results/
+playwright-report/
+.vite/
+*.log
+.env
+.env.*
+.claude/settings.local.json
+__pycache__/
+.venv/
