@@ -1354,6 +1354,19 @@ main {
   color: var(--text);
 }
 
+/* Narrow screens: with the full set of buttons, Download gets its own row and the icon
+   buttons share the row below, so nothing overflows the card. */
+@media (max-width: 560px) {
+  .card-bar:has(> :nth-child(4)) {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 10px;
+  }
+  .card-bar:has(> :nth-child(4)) > .pill.grow {
+    flex: 1 1 100%;
+  }
+}
+
 @media (max-width: 520px) {
   .hide-sm {
     display: none;

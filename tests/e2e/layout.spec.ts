@@ -39,3 +39,21 @@ for (const vp of [{ width: 357, height: 771 }, { width: 390, height: 844 }, { wi
     }
   });
 }
+
+for (const vp of [{ width: 320, height: 700 }, { width: 357, height: 771 }, { width: 412, height: 915 }]) {
+  test(`card buttons stay inside the card at ${vp.width}px`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    await page.goto('/?backend=wasm');
+    await page.setInputFiles('#file-input', 'tests/fixtures/landscape-1920x1080.jpg');
+    await page.getByRole('button', { name: 'Remove background' }).click();
+    await waitForState(page, 'ready', 200_000);
+    const outside = await page.evaluate(() => {
+      const card = document.querySelector('.card')!.getBoundingClientRect();
+      return [...document.querySelectorAll('.card-bar > *')]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.left < card.left - 0.5 || r.right > card.right + 0.5).length;
+    });
+    expect(outside).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}
