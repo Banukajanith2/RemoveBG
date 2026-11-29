@@ -107,3 +107,7 @@ Please report:
 - the times shown after a run (add `?perf=1` to the address for details);
 - any message in the app;
 - any errors in the browser console.
+
+## License
+
+The code is under the [MIT License](LICENSE). The models keep their own licenses (Apache-2.0 and MIT, see above).
