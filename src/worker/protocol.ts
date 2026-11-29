@@ -1,0 +1,100 @@
+// Typed messages between the main thread and the inference worker.
+// Pixel data always moves as transferables (ImageBitmap, ArrayBuffer), never copied.
+
+import type { AlphaMode } from '../core/mask/upscale';
+import type { Backend } from '../models/manifest';
+
+export type BackendPref = 'auto' | Backend;
+/** Which onnxruntime-web build the worker loads. The webgpu build can also run the wasm EP. */
+export type OrtFlavor = 'wasm' | 'webgpu';
+
+export type ErrorKind = 'memory' | 'network' | 'integrity' | 'too-large' | 'unsupported' | 'unknown';
+
+export interface WorkerError {
+  kind: ErrorKind;
+  message: string;
+  maxSupported?: { width: number; height: number };
+}
+
+export interface BackendInfo {
+  backend: Backend;
+  modelId: string;
+  threads: number;
+  crossOriginIsolated: boolean;
+  adapter?: string;
+  /** Why the preferred backend was not used, in plain language. */
+  notes: string[];
+  /** New self-test outcomes for the main thread to remember (key -> result). */
+  selfTestRecords: Record<string, SelfTestOutcome>;
+}
+
+export type SelfTestOutcome = 'pass' | 'fail';
+
+export interface Timings {
+  [k: string]: number;
+}
+
+export interface CutoutResult {
+  mask: Uint8Array;
+  width: number;
+  height: number;
+  info: BackendInfo;
+  timings: Timings;
+}
+
+export interface ExportResult {
+  blob: Blob;
+  width: number;
+  height: number;
+  timings: Timings;
+}
+
+export interface ProbeResult {
+  fits: boolean;
+  maxSupported: { width: number; height: number };
+}
+
+export type Request =
+  | {
+      type: 'init';
+      flavor: OrtFlavor;
+      pref: BackendPref;
+      modelOverride?: string | undefined;
+      /** Remembered WebGPU self-test outcomes, so the test runs once per device and model. */
+      selfTests?: Record<string, SelfTestOutcome>;
+    }
+  | { type: 'cutout'; image: ImageBitmap }
+  | {
+      type: 'export';
+      image: ImageBitmap;
+      mask: Uint8Array;
+      maskWidth: number;
+      maskHeight: number;
+      mode: AlphaMode;
+      color?: [number, number, number];
+      /** Output size. Defaults to the image size (the original). */
+      width?: number;
+      height?: number;
+    }
+  | { type: 'probe'; width: number; height: number };
+
+export interface ResultMap {
+  init: { ok: true };
+  cutout: CutoutResult;
+  export: ExportResult;
+  probe: ProbeResult;
+}
+
+export type Progress =
+  | { phase: 'download'; loaded: number; total: number; cached: boolean }
+  | { phase: 'init'; backend: Backend }
+  | { phase: 'selftest'; backend: Backend }
+  | { phase: 'infer' }
+  | { phase: 'export' };
+
+export type ToWorker = { id: number } & Request;
+
+export type FromWorker =
+  | { id: number; kind: 'ok'; result: ResultMap[keyof ResultMap] }
+  | { id: number; kind: 'error'; error: WorkerError }
+  | { id: number; kind: 'progress'; progress: Progress };
