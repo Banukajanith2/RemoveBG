@@ -58,7 +58,8 @@ async function confirm(src) {
 }
 
 async function fetchOne(src) {
-  const dest = join(SRC_DIR, src.file);
+  const dir = src.serve ? join(ROOT, 'models-cache') : SRC_DIR;
+  const dest = join(dir, src.file);
   console.log(`\n${src.id}: ${src.file}, ${mb(src.bytes)}, ${src.license}`);
   if (existsSync(dest)) {
     const size = statSync(dest).size;
@@ -79,7 +80,7 @@ async function fetchOne(src) {
     console.log('  skipped (not approved).');
     return;
   }
-  mkdirSync(SRC_DIR, { recursive: true });
+  mkdirSync(dir, { recursive: true });
   const part = dest + '.part';
   const res = await fetch(src.url, { redirect: 'follow' });
   if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} for ${src.url}`);

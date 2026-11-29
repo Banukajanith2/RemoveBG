@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_CUTOUT_MODEL, MODELS } from './src/models/manifest.ts';
+import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, MODELS, SAM_DECODER, SAM_ENCODER } from './src/models/manifest.ts';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const MODELS_CACHE = join(ROOT, 'models-cache');
@@ -32,7 +32,11 @@ export const CSP = [
 ].join('; ');
 
 /** Files that ship in dist/models: only the defaults the app loads. */
-const SHIPPED = new Set(Object.values(DEFAULT_CUTOUT_MODEL).map((id) => MODELS.find((m) => m.id === id)!.file));
+const SHIPPED = new Set([
+  ...[...Object.values(DEFAULT_CUTOUT_MODEL), GPU_FAST_MODEL].map((id) => MODELS.find((m) => m.id === id)!.file),
+  SAM_ENCODER.file,
+  SAM_DECODER.file,
+]);
 
 /**
  * Serves /models/<file> from models-cache in dev (any manifest file, so variants can be
@@ -40,7 +44,7 @@ const SHIPPED = new Set(Object.values(DEFAULT_CUTOUT_MODEL).map((id) => MODELS.f
  * Nothing is ever downloaded here.
  */
 function localModels(): Plugin {
-  const known = new Set(MODELS.map((m) => m.file));
+  const known = new Set([...MODELS.map((m) => m.file), SAM_ENCODER.file, SAM_DECODER.file]);
   const handler: Connect.NextHandleFunction = (req, res, next) => {
     const name = decodeURIComponent((req.url ?? '').split('?')[0]!.replace(/^\//, ''));
     if (!known.has(name)) return next();
