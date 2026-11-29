@@ -33,18 +33,11 @@ export function tintCanvas(m: Mask, color: string, opacity: number): HTMLCanvasE
   return c;
 }
 
-/** Dark veil over the parts that are already removed (alpha < 255). */
-export function removedVeil(alpha: Mask, color = '#0b0d12', opacity = 0.78): HTMLCanvasElement {
+/** The mask as an alpha channel, for compositing with destination-in. */
+export function alphaCanvas(alpha: Mask): HTMLCanvasElement {
   const [c, ctx] = canvasOf(alpha.width, alpha.height);
   const img = ctx.createImageData(alpha.width, alpha.height);
-  const [r, g, b] = hexToRgbTuple(color);
-  for (let i = 0; i < alpha.data.length; i++) {
-    const p = i * 4;
-    img.data[p] = r;
-    img.data[p + 1] = g;
-    img.data[p + 2] = b;
-    img.data[p + 3] = Math.round((255 - alpha.data[i]!) * opacity);
-  }
+  for (let i = 0; i < alpha.data.length; i++) img.data[i * 4 + 3] = alpha.data[i]!;
   ctx.putImageData(img, 0, 0);
   return c;
 }

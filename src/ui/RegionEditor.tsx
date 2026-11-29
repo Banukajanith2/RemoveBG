@@ -8,10 +8,12 @@ import type { Mask } from '../core/mask/upscale';
 import type { Stroke } from '../core/strokes/strokes';
 import type { Region } from '../state/edits';
 import type { SourceImage } from '../state/image';
-import { antsCanvas, removedVeil, tintCanvas } from './maskCanvas';
+import { alphaCanvas, antsCanvas, tintCanvas } from './maskCanvas';
 
 export type Tool = 'include' | 'exclude' | 'erase';
 
+/** Opacity of the original over removed (transparent) parts. */
+const GHOST = 0.15;
 const INCLUDE = 'rgba(64, 214, 120, 0.55)';
 const EXCLUDE = 'rgba(255, 92, 92, 0.6)';
 const reduceMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -49,7 +51,8 @@ export function RegionEditor(props: RegionEditorProps) {
   const [cursor, setCursor] = useState<Pt | null>(null);
   const [tick, setTick] = useState(0);
 
-  const veil = useMemo(() => (alpha ? removedVeil(alpha) : null), [alpha]);
+  const alphaLayer = useMemo(() => (alpha ? alphaCanvas(alpha) : null), [alpha]);
+  const layerRef = useRef<HTMLCanvasElement | null>(null);
   const regionTints = useMemo(() => regions.filter((r) => r.visible).map((r) => tintCanvas(r.mask, r.color, 0.38)), [regions]);
   const candTint = useMemo(() => (candidate ? tintCanvas(candidate, candidateColor, 0.42) : null), [candidate, candidateColor]);
   const ants = useMemo(() => (candidate ? antsCanvas(candidate) : null), [candidate]);
@@ -114,8 +117,34 @@ export function RegionEditor(props: RegionEditorProps) {
     ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(image.bitmap, 0, 0, image.width, image.height);
-    if (veil) ctx.drawImage(veil, 0, 0, image.width, image.height);
+    if (alphaLayer) {
+      // Removed parts are transparent (checkerboard shows through), with a faint ghost of
+      // the original so they can still be seen and selected.
+      ctx.globalAlpha = GHOST;
+      ctx.drawImage(image.bitmap, 0, 0, image.width, image.height);
+      ctx.globalAlpha = 1;
+      const layer = (layerRef.current ??= document.createElement('canvas'));
+      if (layer.width !== W || layer.height !== H) {
+        layer.width = W;
+        layer.height = H;
+      }
+      const lctx = layer.getContext('2d')!;
+      lctx.setTransform(1, 0, 0, 1, 0, 0);
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.clearRect(0, 0, W, H);
+      lctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+      lctx.imageSmoothingEnabled = true;
+      lctx.imageSmoothingQuality = 'high';
+      lctx.drawImage(image.bitmap, 0, 0, image.width, image.height);
+      lctx.globalCompositeOperation = 'destination-in';
+      lctx.drawImage(alphaLayer, 0, 0, image.width, image.height);
+      lctx.globalCompositeOperation = 'source-over';
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(layer, 0, 0);
+      ctx.setTransform(s, 0, 0, s, view.x * dpr, view.y * dpr);
+    } else {
+      ctx.drawImage(image.bitmap, 0, 0, image.width, image.height);
+    }
     for (const t of regionTints) ctx.drawImage(t, 0, 0, image.width, image.height);
     if (candTint) ctx.drawImage(candTint, 0, 0, image.width, image.height);
     if (ants) {
@@ -157,7 +186,7 @@ export function RegionEditor(props: RegionEditorProps) {
       ctx.arc(cursor.x, cursor.y, brush + 1.5, 0, Math.PI * 2);
       ctx.stroke();
     }
-  }, [image, size, view, veil, regionTints, candTint, ants, strokes, brush, cursor, tick, space]);
+  }, [image, size, view, alphaLayer, regionTints, candTint, ants, strokes, brush, cursor, tick, space]);
 
   // Wheel zoom (non-passive so the page does not scroll).
   useEffect(() => {
