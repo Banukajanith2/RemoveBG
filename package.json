@@ -1,0 +1,34 @@
+{
+  "name": "removebg",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Private, in-browser background remover. Images never leave the device.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node scripts/check-no-em-dash.mjs && vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "models": "node scripts/fetch-models.mjs",
+    "models:build": "node scripts/build-models.mjs",
+    "check:dashes": "node scripts/check-no-em-dash.mjs"
+  },
+  "dependencies": {
+    "onnxruntime-web": "1.31.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

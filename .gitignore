@@ -12,6 +12,9 @@ __pycache__/
 .venv/
 scripts/.venv/
 
+# Personal test photos stay on this machine
+tests/fixtures/local/
+
 # Docs stay local. README.md is added at the end of the project.
 *.md
 *.MD
