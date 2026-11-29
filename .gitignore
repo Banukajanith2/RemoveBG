@@ -7,6 +7,12 @@ playwright-report/
 *.log
 .env
 .env.*
-.claude/settings.local.json
+.claude/
 __pycache__/
 .venv/
+scripts/.venv/
+
+# Docs stay local. README.md is added at the end of the project.
+*.md
+*.MD
+!README.md
