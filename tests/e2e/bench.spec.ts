@@ -101,7 +101,7 @@ test('high quality (BiRefNet) on WebGPU', async ({ page }) => {
     await page.getByRole('button', { name: 'Run again' }).click();
     await expect(page.locator('.app')).toHaveAttribute('data-runs', '2', { timeout: 120_000 });
     warm = (await page.getByTestId('perf').innerText()).match(/inferMs\s+(\d+)/)?.[1] ?? '';
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download PNG' }).click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /^Download full quality/ }).click()]);
     await dl.saveAs('test-results/hq-cutout.png');
   }
   appendFileSync(OUT, `=== high quality\n  state=${state} ${err}\n  ${line}\n  notes: ${notes.join(' | ') || 'none'}\n  first: ${perf}\n  warm inferMs: ${warm}\n  console: ${errors.slice(0, 5).join(' || ') || 'none'}\n`);

@@ -26,7 +26,7 @@ import type { Pt } from './core/geometry/view';
 import { BeforeAfter } from './ui/BeforeAfter';
 import { PageDrop, Pickers } from './ui/Pickers';
 import { HeroDeco, StickerRow } from './ui/HeroDeco';
-import { CutoutSettings, ModeTabs, PerfReadout, SidebarInfo, type Mode, type ModelChoice } from './ui/Panels';
+import { CutoutSettings, ModeTabs, PerfReadout, RefineToggle, SidebarInfo, type Mode, type ModelChoice } from './ui/Panels';
 import { RegionEditor, type Tool } from './ui/RegionEditor';
 import { RegionPanel, type Candidate } from './ui/RegionPanel';
 import { SiteFooter, SiteHeader } from './ui/Chrome';
@@ -50,6 +50,9 @@ const SHOW_PERF = import.meta.env.DEV || params.has('perf');
 const MODEL_OVERRIDE = params.get('model') ?? undefined;
 const PREF_KEY = 'removebg.backend';
 const MODEL_KEY = 'removebg.model';
+const REFINE_KEY = 'removebg.refine';
+/** Edge refinement runs at this long side at most (guided filter cost grows with pixels). */
+const REFINE_MAX = 2048;
 const SELFTEST_KEY = 'removebg.selftests';
 const PALETTE = ['#ff6b6b', '#4dabf7', '#ffd43b', '#69db7c', '#da77f2', '#ffa94d'];
 const CANDIDATE_COLOR = '#a98bff';
@@ -154,7 +157,8 @@ export function App() {
   const [timings, setTimings] = useState<Timings>({});
   const [memory, setMemory] = useState<string | null>(null);
   const [color, setColor] = useState('#ffffff');
-  const [oversize, setOversize] = useState<{ width: number; height: number } | null>(null);
+  const [refineOn, setRefineOn] = useState(() => readStore(REFINE_KEY) === '1');
+  const [refined, setRefined] = useState<{ source: Mask; result: Mask } | null>(null);
   const [runs, setRuns] = useState(0);
   const [mode, setMode] = useState<Mode>('cutout');
   // Region selection
@@ -288,7 +292,7 @@ export function App() {
   const resetPhotoState = () => {
     setCutout(null);
     setHist(newHistory());
-    setOversize(null);
+    setRefined(null);
     setStrokes([]);
     setCandidates([]);
     setCleanup(NO_CLEANUP);
@@ -312,12 +316,6 @@ export function App() {
     setImageKey((k) => k + 1);
     setMode('cutout');
     setStatus({ kind: 'loaded' });
-    try {
-      const p = await (await getClient()).call({ type: 'probe', width: img.width, height: img.height });
-      if (!p.fits) setOversize(p.maxSupported);
-    } catch {
-      // probe is advisory only
-    }
   };
 
   const clear = () => {
@@ -469,23 +467,55 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // ---- Refine edges ----------------------------------------------------------------
+  const computeRefined = useCallback(
+    async (source: Mask): Promise<Mask | null> => {
+      if (!image) return null;
+      const s = Math.min(1, REFINE_MAX / Math.max(image.width, image.height));
+      const w = Math.max(1, Math.round(image.width * s));
+      const h = Math.max(1, Math.round(image.height * s));
+      const guide = await createImageBitmap(image.bitmap, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+      const m = source.data.slice();
+      const r = await (await getClient()).call(
+        { type: 'refine', image: guide, mask: m, maskWidth: source.width, maskHeight: source.height },
+        [guide, m.buffer],
+      );
+      const result: Mask = { data: r.mask, width: r.width, height: r.height };
+      setRefined({ source, result });
+      setTimings((t) => ({ ...t, ...r.timings }));
+      return result;
+    },
+    [image, getClient],
+  );
+
+  useEffect(() => {
+    if (refineOn && final && refined?.source !== final) void computeRefined(final).catch((e) => setStatus(explain(e)));
+  }, [refineOn, final, refined, computeRefined]);
+
+  const shown = refineOn && final && refined?.source === final ? refined.result : final;
+
+  const onRefine = (on: boolean) => {
+    setRefineOn(on);
+    writeStore(REFINE_KEY, on ? '1' : '0');
+  };
+
   // ---- Export ----------------------------------------------------------------------
   const exportAs = async (alphaMode: AlphaMode) => {
     if (!image || !final) return;
     try {
       const client = await getClient();
+      const out = refineOn ? (refined?.source === final ? refined.result : await computeRefined(final)) ?? final : final;
       const copy = await fullCopy(image.bitmap);
-      const m = final.data.slice();
+      const m = out.data.slice();
       const r = await client.call(
         {
           type: 'export',
           image: copy,
           mask: m,
-          maskWidth: final.width,
-          maskHeight: final.height,
+          maskWidth: out.width,
+          maskHeight: out.height,
           mode: alphaMode,
           color: hexToRgb(color),
-          ...(oversize ?? {}),
         },
         [copy, m.buffer],
         onProgress,
@@ -531,7 +561,7 @@ export function App() {
               <div className="card-main">
                 <div className="card-stage">
                   {mode === 'cutout' ? (
-                    <BeforeAfter image={image} mask={final} />
+                    <BeforeAfter image={image} mask={shown} />
                   ) : (
                     <RegionEditor
                       image={image}
@@ -555,8 +585,17 @@ export function App() {
                       Remove background
                     </button>
                   ) : (
-                    <button type="button" className="pill solid grow" onClick={() => exportAs('cutout')} disabled={busy || !final} aria-label="Download PNG">
-                      Download<span className="hide-sm"> PNG</span>
+                    <button
+                      type="button"
+                      className="pill solid grow pill-two"
+                      onClick={() => exportAs('cutout')}
+                      disabled={busy || !final}
+                      aria-label={`Download full quality PNG, ${image.width} x ${image.height}`}
+                    >
+                      <span>Download full quality</span>
+                      <span className="pill-sub">
+                        {image.width} x {image.height} PNG, same as your photo
+                      </span>
                     </button>
                   )}
                   {final && (
@@ -617,18 +656,13 @@ export function App() {
                     disabled={busy}
                   />
                 )}
+                <RefineToggle on={refineOn} onChange={onRefine} disabled={busy} />
                 <SidebarInfo info={sidebarInfo} hint={!busy && <StatusLine status={status} />} />
               </aside>
             </div>
             <p className="meta" data-testid="image-size">
-              {image.name}, {image.width} x {image.height}
+              {image.name}, {image.width} x {image.height}. Every download keeps this exact size, nothing is downscaled.
             </p>
-            {oversize && (
-              <p className="note" role="alert">
-                This image ({image.width} x {image.height}) is larger than this browser can export in one canvas. Downloads will be{' '}
-                {oversize.width} x {oversize.height}, the largest size supported here.
-              </p>
-            )}
             {present.actions.length > 0 && (
               <p className="meta" data-testid="applied">
                 Applied: {present.actions.map((a) => a.label).join(', ')}

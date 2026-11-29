@@ -143,3 +143,17 @@ export function PerfReadout({ timings, memory }: { timings: Timings; memory: str
     </section>
   );
 }
+
+/** Edge refinement switch (off by default). */
+export function RefineToggle({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <label className="switch">
+      <input type="checkbox" role="switch" checked={on} onChange={(e) => onChange(e.target.checked)} disabled={disabled} />
+      <span className="switch-track" aria-hidden="true" />
+      <span className="switch-text">
+        <span className="opt-title">Refine edges</span>
+        <span className="opt-detail">Snaps the cut to edges in the photo. Slower, off by default.</span>
+      </span>
+    </label>
+  );
+}

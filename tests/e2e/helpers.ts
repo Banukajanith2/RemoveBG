@@ -29,7 +29,7 @@ export async function uploadAndCut(page: Page, file: string) {
   await waitForState(page, 'ready');
 }
 
-export async function downloadPng(page: Page, button: string | RegExp = 'Download PNG'): Promise<{ info: PngInfo; bytes: Buffer }> {
+export async function downloadPng(page: Page, button: string | RegExp = /^Download full quality/): Promise<{ info: PngInfo; bytes: Buffer }> {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button }).click()]);
   const bytes = await readFile((await dl.path())!);
   await waitForState(page, 'exported');
