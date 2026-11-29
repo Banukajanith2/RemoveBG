@@ -76,6 +76,15 @@ export const SOURCES: SourceFile[] = [
     publisher: 'rembg (danielgatis), ONNX export of xuebinqin/DIS isnet-general-use',
   },
   {
+    id: 'birefnet-lite-fp32',
+    file: 'birefnet_lite.fp32.onnx',
+    url: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx',
+    bytes: 224005088,
+    sha256: '5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333',
+    license: 'MIT',
+    publisher: 'onnx-community (ONNX export of ZhengPeng7/BiRefNet_lite)',
+  },
+  {
     id: 'mobilesam-encoder',
     serve: true,
     file: 'mobile_sam_image_encoder.onnx',
@@ -197,6 +206,46 @@ export const MODELS: ModelSpec[] = [
     selfTest: ISNET_SELFTEST,
   },
 ];
+
+/** fp32 stock BiRefNet_lite on the synthetic self-test image (CPU EP, sigmoid, 16x16). */
+// prettier-ignore
+const BIREFNET_SELFTEST_THUMB: number[] = [
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.05,0.42,0.645,0.649,0.431,0.056,0,0,0,0,0,
+  0,0,0,0,0.186,0.888,1,1,1,1,0.897,0.194,0,0,0,0,0,0,0,0.051,0.888,1,1,1,1,1,1,0.899,0.06,0,0,0,
+  0,0,0,0.421,1,1,1,1,1,1,1,1,0.44,0,0,0,0,0,0,0.641,1,1,1,1,1,1,1,1,0.658,0,0,0,
+  0,0,0,0.643,1,1,1,1,1,1,1,1,0.661,0,0,0,0,0,0,0.425,1,1,1,1,1,1,1,1,0.444,0,0,0,
+  0,0,0,0.054,0.894,1,1,1,1,1,1,0.904,0.063,0,0,0,0,0,0,0,0.193,0.897,1,1,1,1,0.904,0.205,0,0,0,0,
+  0,0,0,0,0,0.058,0.436,0.657,0.659,0.443,0.063,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+];
+
+/**
+ * High quality model: BiRefNet_lite patched for onnxruntime-web WebGPU by
+ * scripts/build_birefnet.py (fp32 patched graph is bit-identical to stock on CPU, fp16
+ * IoU 0.99995 on the test photo). WebGPU only.
+ */
+MODELS.push({
+  id: 'birefnet-lite-fp16',
+  label: 'High quality (BiRefNet lite, fp16)',
+  task: 'cutout',
+  file: 'birefnet_lite.webgpu.fp16.onnx',
+  bytes: 123189051,
+  sha256: 'b7044f405d6fd63da6bb3e28b15a69be1292cd266c90402c27450618231689ec',
+  origin: { kind: 'built', from: 'birefnet-lite-fp32', recipe: 'scripts/build_birefnet.py' },
+  license: 'MIT',
+  upstream: 'https://github.com/ZhengPeng7/BiRefNet',
+  publisher: 'Built locally by this project from the onnx-community export',
+  changes:
+    'Constant folded; wide Concat and Split nodes split into trees of at most 6; Sum as Add chains; deformable-conv GatherND as Gather with int32 indices (no int64 left); fp16 weights with float32 input and output.',
+  backends: ['webgpu'],
+  input: { name: 'input_image', layout: 'NCHW', width: 1024, height: 1024 },
+  preprocess: IMAGENET_PREPROCESS,
+  output: { post: 'sigmoid' },
+  selfTest: { thumb: BIREFNET_SELFTEST_THUMB, maxMeanAbsDiff: 0.03 },
+});
+
+export const HQ_MODEL = 'birefnet-lite-fp16';
 
 /**
  * Which file each backend loads by default. Chosen from browser measurements
