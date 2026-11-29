@@ -63,7 +63,8 @@ test('About page is reachable and lists the model license', async ({ page }) => 
   await page.getByRole('contentinfo').getByRole('link', { name: 'About' }).click();
   await expect(page).toHaveURL(/\/about\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Private by design');
-  await expect(page.getByRole('cell', { name: 'Apache-2.0' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Apache-2.0' })).toHaveCount(4); // ISNet x2, SAM encoder, SAM decoder
+  await expect(page.getByText('MobileSAM image encoder (TinyViT)')).toBeVisible();
   await page.getByRole('link', { name: 'Remove a background' }).click();
   await expect(page.getByRole('button', { name: 'Choose photo' })).toBeVisible();
 });

@@ -295,9 +295,9 @@ main {
 /* Photo and settings side by side in one card. --aspect is width / height of the photo. */
 .card.split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  width: min(100%, calc(62vh * var(--aspect) + 300px));
-  min-width: min(100%, 640px);
+  grid-template-columns: minmax(0, 1fr) var(--sidebar, 360px);
+  width: min(100%, calc(62vh * var(--aspect) + var(--sidebar, 360px)));
+  min-width: min(100%, 720px);
 }
 
 .card-main {
@@ -314,8 +314,9 @@ main {
 }
 
 .settings {
+  min-width: 0;
   border-left: 1px solid var(--border);
-  padding: 18px;
+  padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -412,7 +413,7 @@ main {
   border-top: 1px solid var(--border);
 }
 
-.settings-info:not(:has(*)) {
+.settings-info:not(:has(p)) {
   display: none;
 }
 
@@ -907,8 +908,9 @@ main {
 }
 
 .opt-grid.three .opt {
-  padding: 8px;
+  padding: 8px 6px;
   text-align: center;
+  min-width: 0;
 }
 
 .tool-include:has(input:checked) {
@@ -987,10 +989,13 @@ main {
 
 .row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .row .pill {
+  flex: 1 1 auto;
+  min-width: 0;
   padding: 10px 16px;
   font-size: 0.95rem;
 }
@@ -1021,6 +1026,7 @@ main {
 
 .region-name {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;

@@ -1,0 +1,27 @@
+// The settings sidebar must never clip its controls at common desktop widths.
+import { expect, test } from '@playwright/test';
+import { waitForState } from './helpers';
+for (const width of [1280, 1440, 1920]) {
+  test(`sidebar content fits at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 780 });
+    await page.goto('/?backend=wasm');
+    await page.setInputFiles('#file-input', 'tests/fixtures/landscape-1920x1080.jpg');
+    await waitForState(page, 'loaded');
+    await page.getByRole('tab', { name: 'Select regions' }).click();
+    await waitForState(page, 'selecting', 200_000);
+    const box = (await page.getByTestId('region-editor').boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.1);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.12, { steps: 12 });
+    await page.mouse.up();
+    await page.getByRole('button', { name: 'Confirm region' }).click();
+    await page.getByRole('button', { name: 'Keep selected' }).waitFor();
+    const over = await page.evaluate(() => {
+      const aside = document.querySelector('aside.settings')!.getBoundingClientRect();
+      return [...document.querySelectorAll('aside.settings button, aside.settings label.opt')]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.right > aside.right - 1).length;
+    });
+    expect(over).toBe(0);
+  });
+}
