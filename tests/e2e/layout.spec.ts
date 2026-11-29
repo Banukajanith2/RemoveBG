@@ -25,3 +25,17 @@ for (const width of [1280, 1440, 1920]) {
     expect(over).toBe(0);
   });
 }
+for (const vp of [{ width: 357, height: 771 }, { width: 390, height: 844 }, { width: 412, height: 915 }]) {
+  test(`stickers above the headline at ${vp.width}x${vp.height}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.setViewportSize(vp);
+    await page.goto('/');
+    const h1 = (await page.locator('h1').boundingBox())!;
+    const header = (await page.locator('header').boundingBox())!;
+    for (const sel of ['.deco-card-left', '.deco-card-right']) {
+      const b = (await page.locator(sel).boundingBox())!;
+      expect(b.y).toBeGreaterThan(header.y + header.height - 4);
+      expect(b.y + b.height).toBeLessThan(h1.y);
+    }
+  });
+}

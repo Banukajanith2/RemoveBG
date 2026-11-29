@@ -1261,7 +1261,7 @@ main {
 }
 
 @media (max-width: 700px) {
-  /* Phones: no curves, only the two sticker cards, small, between the buttons and the footer. */
+  /* Phones: no curves, only the two sticker cards, small, between the logo and the headline. */
   .deco-corner {
     display: none;
   }
@@ -1272,14 +1272,12 @@ main {
     border-radius: 16px;
   }
   .deco-card-left {
-    left: 10vw;
-    top: auto;
-    bottom: 118px;
+    left: 12vw;
+    top: 84px;
   }
   .deco-card-right {
-    right: 10vw;
-    top: auto;
-    bottom: 146px;
+    right: 12vw;
+    top: 100px;
     padding: 0;
   }
   .deco-chip {
