@@ -8,8 +8,11 @@ interface Option<T extends string> {
   disabled?: boolean;
 }
 
-const MODEL_OPTIONS: Option<'fast' | 'hq'>[] = [
-  { value: 'fast', title: 'Fast', detail: 'ISNet, about 47 MB' },
+export type ModelChoice = 'fast' | 'fast-gpu';
+
+const MODEL_OPTIONS: Option<ModelChoice | 'hq'>[] = [
+  { value: 'fast', title: 'Fast', detail: 'ISNet, 47 MB, GPU or CPU' },
+  { value: 'fast-gpu', title: 'Fast GPU', detail: 'ISNet fp16, 90 MB, about 30% faster on GPU' },
   { value: 'hq', title: 'High quality', detail: 'BiRefNet lite, coming later', disabled: true },
 ];
 
@@ -32,7 +35,7 @@ function OptionGroup<T extends string>({
   options: Option<T>[];
   value: T;
   onChange: (v: T) => void;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
 }) {
   return (
     <fieldset className="opt-group" disabled={disabled}>
@@ -40,14 +43,7 @@ function OptionGroup<T extends string>({
       <div className="opt-grid">
         {options.map((o) => (
           <label key={o.value} className={`opt${o.disabled ? ' opt-disabled' : ''}`}>
-            <input
-              type="radio"
-              name={name}
-              value={o.value}
-              checked={value === o.value}
-              disabled={o.disabled}
-              onChange={() => onChange(o.value)}
-            />
+            <input type="radio" name={name} value={o.value} checked={value === o.value} disabled={o.disabled} onChange={() => onChange(o.value)} />
             <span className="opt-title">{o.title}</span>
             <span className="opt-detail">{o.detail}</span>
           </label>
@@ -57,45 +53,70 @@ function OptionGroup<T extends string>({
   );
 }
 
-/** Settings sidebar shown next to the photo. */
-export function Settings({
+export type Mode = 'cutout' | 'regions';
+
+export function ModeTabs({ mode, onMode, disabled }: { mode: Mode; onMode: (m: Mode) => void; disabled?: boolean }) {
+  return (
+    <div className="mode-tabs" role="tablist" aria-label="Mode">
+      {(
+        [
+          ['cutout', 'Auto cut-out'],
+          ['regions', 'Select regions'],
+        ] as const
+      ).map(([m, label]) => (
+        <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? 'on' : ''} onClick={() => onMode(m)} disabled={disabled}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Model and backend choice for the auto cut-out. */
+export function CutoutSettings({
   pref,
   onPref,
-  info,
+  model,
+  onModel,
   disabled,
-  hint,
 }: {
   pref: BackendPref;
   onPref: (p: BackendPref) => void;
-  info: BackendInfo | null;
+  model: ModelChoice;
+  onModel: (m: ModelChoice) => void;
   disabled?: boolean;
-  hint?: React.ReactNode;
 }) {
+  const options = MODEL_OPTIONS.map((o) => (o.value === 'fast-gpu' && pref === 'wasm' ? { ...o, disabled: true, detail: 'Needs the GPU backend' } : o));
   return (
-    <aside className="settings" aria-label="Settings">
-      <h2>Settings</h2>
-      <OptionGroup name="model" legend="Model" options={MODEL_OPTIONS} value="fast" onChange={() => {}} disabled={disabled} />
+    <>
+      <OptionGroup name="model" legend="Model" options={options} value={model} onChange={(v) => v !== 'hq' && onModel(v)} disabled={disabled} />
       <OptionGroup name="backend" legend="Backend" options={BACKEND_OPTIONS} value={pref} onChange={onPref} disabled={disabled} />
-      <div className="settings-info">
-        {hint}
-        {info && (
-          <p className="active-line" id="model-help">
-            Ran on <strong data-testid="active-backend">{info.backend === 'webgpu' ? 'WebGPU' : 'WASM'}</strong>
-            {info.backend === 'wasm' && `, ${info.threads} thread${info.threads === 1 ? '' : 's'}`}
-            {info.adapter && `, ${info.adapter}`}
-            <span className="visually-hidden">, {getModel(info.modelId).label}</span>
-          </p>
-        )}
-        {info && !info.crossOriginIsolated && (
-          <p className="note small">This page is not cross-origin isolated, so the CPU path runs on a single thread (slower).</p>
-        )}
-        {info?.notes.map((n) => (
-          <p className="note small" key={n}>
-            {n}
-          </p>
-        ))}
-      </div>
-    </aside>
+    </>
+  );
+}
+
+/** Bottom of the sidebar: status hint, which backend ran, and any fallback notes. */
+export function SidebarInfo({ info, hint }: { info: BackendInfo | null; hint?: React.ReactNode }) {
+  return (
+    <div className="settings-info">
+      {hint}
+      {info && (
+        <p className="active-line" id="model-help">
+          Ran on <strong data-testid="active-backend">{info.backend === 'webgpu' ? 'WebGPU' : 'WASM'}</strong>
+          {info.backend === 'wasm' && `, ${info.threads} thread${info.threads === 1 ? '' : 's'}`}
+          {info.adapter && `, ${info.adapter}`}
+          <span className="visually-hidden">, {getModel(info.modelId).label}</span>
+        </p>
+      )}
+      {info && !info.crossOriginIsolated && (
+        <p className="note small">This page is not cross-origin isolated, so the CPU path runs on a single thread (slower).</p>
+      )}
+      {info?.notes.map((n) => (
+        <p className="note small" key={n}>
+          {n}
+        </p>
+      ))}
+    </div>
   );
 }
 

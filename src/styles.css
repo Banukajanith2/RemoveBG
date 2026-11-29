@@ -816,6 +816,245 @@ main {
   width: 40%;
 }
 
+/* Mode tabs */
+.mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.mode-tabs button {
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.9rem;
+  border: 0;
+  border-radius: var(--pill);
+  padding: 8px 10px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.mode-tabs button.on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.mode-tabs button:disabled {
+  cursor: not-allowed;
+}
+
+/* Region editor */
+.editor {
+  position: relative;
+}
+
+.editor-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+.editor-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.zoom-controls {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 6px;
+}
+
+.round.small {
+  width: 34px;
+  height: 34px;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.zoom-controls .round {
+  background: rgba(15, 18, 24, 0.75);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Region panel */
+.region-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.region-panel h3 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.opt-grid.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.opt-grid.three .opt {
+  padding: 8px;
+  text-align: center;
+}
+
+.tool-include:has(input:checked) {
+  border-color: #40d678;
+  background: color-mix(in srgb, #40d678 16%, var(--surface-2));
+}
+
+.tool-exclude:has(input:checked) {
+  border-color: #ff5c5c;
+  background: color-mix(in srgb, #ff5c5c 16%, var(--surface-2));
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 9em 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-top: 6px;
+}
+
+.slider input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.slider output {
+  min-width: 2ch;
+  text-align: right;
+}
+
+.sliders {
+  display: grid;
+  gap: 2px;
+  margin: 10px 0;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.cand-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.cand {
+  display: grid;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.cand canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  display: block;
+}
+
+.cand.picked {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+.row .pill {
+  padding: 10px 16px;
+  font-size: 0.95rem;
+}
+
+.regions {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.regions li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.region-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.region-name input {
+  accent-color: var(--accent);
+}
+
+.link-btn {
+  font: inherit;
+  font-size: 0.85rem;
+  background: none;
+  border: 0;
+  padding: 4px;
+  color: var(--accent-strong);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.link-btn:disabled {
+  color: var(--muted);
+  text-decoration: none;
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.history {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Footer */
 .footer {
   text-align: center;

@@ -1,21 +1,43 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_CUTOUT_MODEL, getModel } from './models/manifest';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, getModel } from './models/manifest';
 import { InferenceClient, WorkerFailure, chooseFlavor } from './state/client';
 import { baseName, decodeFile, fullCopy, hexToRgb, modelInputCopy, type SourceImage } from './state/image';
-import { BeforeAfter, type MaskData } from './ui/BeforeAfter';
+import {
+  NO_CLEANUP,
+  applyAction,
+  applyCleanup,
+  commit,
+  finalAlpha,
+  newHistory,
+  redo,
+  reset,
+  undo,
+  type Cleanup,
+  type EditState,
+  type History,
+  type Region,
+} from './state/edits';
+import { imageToSam, samFrame } from './core/geometry/sam';
+import { buildPrompts, eraseStrokes, type Stroke } from './core/strokes/strokes';
+import { fragmentation, looksFragmented } from './core/mask/ops';
+import type { AlphaMode, Mask } from './core/mask/upscale';
+import type { Pt } from './core/geometry/view';
+import { BeforeAfter } from './ui/BeforeAfter';
 import { PageDrop, Pickers } from './ui/Pickers';
-import { PerfReadout, Settings } from './ui/Panels';
+import { CutoutSettings, ModeTabs, PerfReadout, SidebarInfo, type Mode, type ModelChoice } from './ui/Panels';
+import { RegionEditor, type Tool } from './ui/RegionEditor';
+import { RegionPanel, type Candidate } from './ui/RegionPanel';
 import { SiteFooter, SiteHeader } from './ui/Chrome';
-import type { AlphaMode } from './core/mask/upscale';
 import type { BackendInfo, BackendPref, Progress, SelfTestOutcome, Timings, WorkerError } from './worker/protocol';
 
 export type Status =
   | { kind: 'idle' }
   | { kind: 'loaded' }
-  | { kind: 'downloading'; loaded: number; total: number }
+  | { kind: 'downloading'; loaded: number; total: number; what: 'cutout' | 'selection' }
   | { kind: 'preparing'; label: string }
   | { kind: 'running' }
   | { kind: 'ready' }
+  | { kind: 'selecting' }
   | { kind: 'exporting' }
   | { kind: 'exported'; width: number; height: number; file: string }
   | { kind: 'error'; message: string };
@@ -24,11 +46,30 @@ const params = new URLSearchParams(location.search);
 const SHOW_PERF = import.meta.env.DEV || params.has('perf');
 const MODEL_OVERRIDE = params.get('model') ?? undefined;
 const PREF_KEY = 'removebg.backend';
+const MODEL_KEY = 'removebg.model';
 const SELFTEST_KEY = 'removebg.selftests';
+const PALETTE = ['#ff6b6b', '#4dabf7', '#ffd43b', '#69db7c', '#da77f2', '#ffa94d'];
+const CANDIDATE_COLOR = '#a98bff';
+
+function readStore(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStore(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // storage blocked: the choice just is not remembered
+  }
+}
 
 function loadSelfTests(): Record<string, SelfTestOutcome> {
   try {
-    const v = JSON.parse(localStorage.getItem(SELFTEST_KEY) ?? '{}') as unknown;
+    const v = JSON.parse(readStore(SELFTEST_KEY) ?? '{}') as unknown;
     return v && typeof v === 'object' ? (v as Record<string, SelfTestOutcome>) : {};
   } catch {
     return {};
@@ -36,24 +77,16 @@ function loadSelfTests(): Record<string, SelfTestOutcome> {
 }
 
 function saveSelfTests(records: Record<string, SelfTestOutcome>) {
-  if (!Object.keys(records).length) return;
-  try {
-    localStorage.setItem(SELFTEST_KEY, JSON.stringify({ ...loadSelfTests(), ...records }));
-  } catch {
-    // storage blocked: the self-test simply runs again next time
-  }
+  if (Object.keys(records).length) writeStore(SELFTEST_KEY, JSON.stringify({ ...loadSelfTests(), ...records }));
 }
 
 function initialPref(): BackendPref {
-  const q = params.get('backend');
-  if (q === 'auto' || q === 'wasm' || q === 'webgpu') return q;
-  try {
-    const v = localStorage.getItem(PREF_KEY);
-    if (v === 'auto' || v === 'wasm' || v === 'webgpu') return v;
-  } catch {
-    // storage blocked, use the default
-  }
-  return 'auto';
+  const q = params.get('backend') ?? readStore(PREF_KEY);
+  return q === 'auto' || q === 'wasm' || q === 'webgpu' ? q : 'auto';
+}
+
+function initialModel(): ModelChoice {
+  return readStore(MODEL_KEY) === 'fast-gpu' ? 'fast-gpu' : 'fast';
 }
 
 function explain(e: unknown): Extract<Status, { kind: 'error' }> {
@@ -63,7 +96,7 @@ function explain(e: unknown): Extract<Status, { kind: 'error' }> {
     case 'memory':
       return {
         kind: 'error',
-        message: 'Your browser ran out of memory. Close other tabs, try a smaller image, or switch the backend to WASM in Settings.',
+        message: 'Your browser ran out of memory. Close other tabs, try a smaller image, or switch the backend to CPU in Settings.',
       };
     case 'network':
       return { kind: 'error', message: "Couldn't download the model. Check your connection and try again. Your photo was not sent anywhere." };
@@ -107,42 +140,92 @@ async function readMemory(): Promise<string | null> {
 
 export function App() {
   const [image, setImage] = useState<SourceImage | null>(null);
-  const [mask, setMask] = useState<MaskData | null>(null);
+  const [imageKey, setImageKey] = useState(0);
+  const [cutout, setCutout] = useState<Mask | null>(null);
+  const [hist, setHist] = useState<History>(newHistory());
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [pref, setPref] = useState<BackendPref>(initialPref);
+  const [model, setModel] = useState<ModelChoice>(initialModel);
   const [info, setInfo] = useState<BackendInfo | null>(null);
   const [timings, setTimings] = useState<Timings>({});
   const [memory, setMemory] = useState<string | null>(null);
   const [color, setColor] = useState('#ffffff');
   const [oversize, setOversize] = useState<{ width: number; height: number } | null>(null);
   const [runs, setRuns] = useState(0);
+  const [mode, setMode] = useState<Mode>('cutout');
+  // Region selection
+  const [samPhase, setSamPhase] = useState<'idle' | 'loading' | 'ready'>('idle');
+  const [samNotes, setSamNotes] = useState<string[]>([]);
+  const [tool, setTool] = useState<Tool>('include');
+  const [brush, setBrush] = useState(18);
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [picked, setPicked] = useState(0);
+  const [cleanup, setCleanup] = useState<Cleanup>(NO_CLEANUP);
+  const [decodes, setDecodes] = useState(0);
   const clientRef = useRef<InferenceClient | null>(null);
   const runId = useRef(0);
+  const decodeSeq = useRef(0);
+  const regionSeq = useRef(0);
+  const encodedKey = useRef<string | null>(null);
+
+  const present: EditState = hist.present;
+  const frame = useMemo(() => (image ? samFrame(image.width, image.height) : null), [image]);
+  const final = useMemo(() => (frame ? finalAlpha(present, cutout, frame.w, frame.h) : null), [present, cutout, frame]);
+  const candRaw = candidates[picked]?.mask ?? null;
+  const candidate = useMemo(() => (candRaw ? applyCleanup(candRaw, cleanup) : null), [candRaw, cleanup]);
+  const fragmented = useMemo(() => (candRaw ? looksFragmented(fragmentation(candRaw)) : false), [candRaw]);
+  const samKey = `img-${imageKey}`;
 
   const getClient = useCallback(async () => {
     if (!clientRef.current) {
       const c = new InferenceClient();
       const selfTests = loadSelfTests();
-      const webgpuModel = MODEL_OVERRIDE ?? DEFAULT_CUTOUT_MODEL.webgpu;
+      const gpuFastModel = model === 'fast-gpu';
+      const webgpuModel = MODEL_OVERRIDE ?? (gpuFastModel ? GPU_FAST_MODEL : DEFAULT_CUTOUT_MODEL.webgpu);
       const knownFail = Object.entries(selfTests).some(([k, v]) => k.startsWith(webgpuModel + '|') && v === 'fail');
-      await c.call({ type: 'init', flavor: await chooseFlavor(pref, knownFail), pref, modelOverride: MODEL_OVERRIDE, selfTests });
+      await c.call({
+        type: 'init',
+        flavor: await chooseFlavor(pref, knownFail),
+        pref,
+        modelOverride: MODEL_OVERRIDE,
+        selfTests,
+        gpuFastModel,
+      });
       clientRef.current = c;
     }
     return clientRef.current;
-  }, [pref]);
+  }, [pref, model]);
 
   useEffect(() => () => clientRef.current?.terminate(), []);
 
+  /** A new worker loses the cached embedding, so selection needs a fresh analysis. */
+  const dropClient = () => {
+    clientRef.current?.terminate();
+    clientRef.current = null;
+    encodedKey.current = null;
+    setSamPhase('idle');
+    setInfo(null);
+  };
+
   const onProgress = (p: Progress) => {
     if (p.phase === 'download') {
-      if (!p.cached) setStatus({ kind: 'downloading', loaded: p.loaded, total: p.total });
+      if (!p.cached) setStatus({ kind: 'downloading', loaded: p.loaded, total: p.total, what: p.what ?? 'cutout' });
     } else if (p.phase === 'init') setStatus({ kind: 'preparing', label: `Starting ${p.backend === 'webgpu' ? 'WebGPU' : 'WASM'}` });
     else if (p.phase === 'selftest') setStatus({ kind: 'preparing', label: 'Checking WebGPU results' });
+    else if (p.phase === 'encode') setStatus({ kind: 'preparing', label: 'Analyzing the photo for selection (once per photo)' });
     else if (p.phase === 'infer') setStatus({ kind: 'running' });
     else if (p.phase === 'export') setStatus({ kind: 'exporting' });
   };
 
-  const removeBackground = async (img: SourceImage) => {
+  // ---- Auto cut-out ----------------------------------------------------------------
+  const removeBackground = async (img: SourceImage, force = false) => {
+    if (cutout && !present.useCutout && !force) {
+      setHist((h) => commit(h, { ...h.present, useCutout: true }));
+      setStatus({ kind: 'ready' });
+      setRuns((n) => n + 1);
+      return;
+    }
     const id = ++runId.current;
     const t0 = performance.now();
     try {
@@ -152,16 +235,30 @@ export function App() {
       const small = await modelInputCopy(img.bitmap, spec.input.width, spec.input.height);
       const r = await client.call({ type: 'cutout', image: small }, [small], onProgress);
       if (id !== runId.current) return; // a newer photo replaced this one
-      setMask({ data: r.mask, width: r.width, height: r.height });
+      setCutout({ data: r.mask, width: r.width, height: r.height });
+      setHist((h) => (h.present.useCutout ? h : commit(h, { ...h.present, useCutout: true })));
       setInfo(r.info);
       saveSelfTests(r.info.selfTestRecords);
-      setTimings({ ...r.timings, totalMs: performance.now() - t0 });
+      setTimings((t) => ({ ...t, ...r.timings, totalMs: performance.now() - t0 }));
       setStatus({ kind: 'ready' });
       setRuns((n) => n + 1);
       if (SHOW_PERF) setMemory(await readMemory());
     } catch (e) {
       if (id === runId.current) setStatus(explain(e));
     }
+  };
+
+  // ---- Photo lifecycle -------------------------------------------------------------
+  const resetPhotoState = () => {
+    setCutout(null);
+    setHist(newHistory());
+    setOversize(null);
+    setStrokes([]);
+    setCandidates([]);
+    setCleanup(NO_CLEANUP);
+    regionSeq.current = 0;
+    encodedKey.current = null;
+    setSamPhase('idle');
   };
 
   const onFile = async (file: File) => {
@@ -172,10 +269,12 @@ export function App() {
       setStatus({ kind: 'error', message: "This file couldn't be opened as an image. Try a JPG, PNG or WebP." });
       return;
     }
+    runId.current++;
     image?.bitmap.close();
+    resetPhotoState();
     setImage(img);
-    setMask(null);
-    setOversize(null);
+    setImageKey((k) => k + 1);
+    setMode('cutout');
     setStatus({ kind: 'loaded' });
     try {
       const p = await (await getClient()).call({ type: 'probe', width: img.width, height: img.height });
@@ -183,51 +282,176 @@ export function App() {
     } catch {
       // probe is advisory only
     }
-    // No auto-run: the user can pick settings first, then press Remove background.
-  };
-
-  const onPref = (p: BackendPref) => {
-    setPref(p);
-    try {
-      localStorage.setItem(PREF_KEY, p);
-    } catch {
-      // ignore
-    }
-    clientRef.current?.terminate();
-    clientRef.current = null;
-    setInfo(null);
   };
 
   const clear = () => {
     runId.current++;
     image?.bitmap.close();
+    resetPhotoState();
     setImage(null);
-    setMask(null);
-    setOversize(null);
     setStatus({ kind: 'idle' });
   };
 
-  const exportAs = async (mode: AlphaMode) => {
-    if (!image || !mask) return;
+  const onPref = (p: BackendPref) => {
+    setPref(p);
+    writeStore(PREF_KEY, p);
+    if (p === 'wasm' && model === 'fast-gpu') {
+      setModel('fast');
+      writeStore(MODEL_KEY, 'fast');
+    }
+    dropClient();
+  };
+
+  const onModel = (m: ModelChoice) => {
+    setModel(m);
+    writeStore(MODEL_KEY, m);
+    dropClient();
+  };
+
+  // ---- Region selection ------------------------------------------------------------
+  const ensureEncoded = useCallback(async () => {
+    if (!image || !frame) return false;
+    if (encodedKey.current === samKey) return true;
+    setSamPhase('loading');
+    try {
+      const client = await getClient();
+      setStatus({ kind: 'preparing', label: 'Loading the selection model' });
+      const small = await createImageBitmap(image.bitmap, { resizeWidth: frame.w, resizeHeight: frame.h, resizeQuality: 'high' });
+      const r = await client.call({ type: 'sam-encode', image: small, key: samKey }, [small], onProgress);
+      saveSelfTests(r.selfTestRecords);
+      setSamNotes(r.notes);
+      setTimings((t) => ({ ...t, ...r.timings }));
+      encodedKey.current = samKey;
+      setSamPhase('ready');
+      setStatus({ kind: 'selecting' });
+      return true;
+    } catch (e) {
+      setSamPhase('idle');
+      setStatus(explain(e));
+      return false;
+    }
+  }, [image, frame, samKey, getClient]);
+
+  const onMode = (m: Mode) => {
+    setMode(m);
+    if (m === 'regions') void ensureEncoded();
+    else if (status.kind === 'selecting') setStatus(final ? { kind: 'ready' } : { kind: 'loaded' });
+  };
+
+  const decode = async (next: Stroke[]) => {
+    const seq = ++decodeSeq.current;
+    if (!next.length || !frame) {
+      setCandidates([]);
+      return;
+    }
+    if (!(await ensureEncoded())) return;
+    try {
+      const prompts = buildPrompts(next, (p) => imageToSam(p, frame));
+      const r = await (await getClient()).call(
+        { type: 'sam-decode', key: samKey, coords: prompts.coords, labels: prompts.labels, count: prompts.count, frame },
+        [prompts.coords.buffer, prompts.labels.buffer],
+      );
+      if (seq !== decodeSeq.current) return; // a newer stroke is on its way
+      setCandidates(r.candidates.map((c) => ({ iou: c.iou, mask: { data: c.mask, width: frame.w, height: frame.h } })));
+      setPicked(0);
+      setTimings((t) => ({ ...t, ...r.timings }));
+      setDecodes((n) => n + 1);
+    } catch (e) {
+      setStatus(explain(e));
+    }
+  };
+
+  const setStrokesAndDecode = (next: Stroke[]) => {
+    setStrokes(next);
+    void decode(next);
+  };
+
+  const onStroke = (s: Stroke) => setStrokesAndDecode([...strokes, s]);
+  const onErase = (path: Pt[], radius: number) => setStrokesAndDecode(eraseStrokes(strokes, path, radius));
+  const clearStrokes = () => {
+    setStrokesAndDecode([]);
+    setCleanup(NO_CLEANUP);
+  };
+
+  const confirmRegion = () => {
+    if (!candidate) return;
+    const n = ++regionSeq.current;
+    const region: Region = { id: n, name: `Region ${n}`, color: PALETTE[(n - 1) % PALETTE.length]!, mask: candidate, visible: true };
+    setHist((h) => commit(h, { ...h.present, regions: [...h.present.regions, region] }));
+    clearStrokes();
+  };
+
+  const toggleRegion = (id: number) =>
+    setHist((h) => commit(h, { ...h.present, regions: h.present.regions.map((r) => (r.id === id ? { ...r, visible: !r.visible } : r)) }));
+  const deleteRegion = (id: number) =>
+    setHist((h) => commit(h, { ...h.present, regions: h.present.regions.filter((r) => r.id !== id) }));
+
+  const act = (kind: 'remove' | 'keep') => {
+    if (!frame) return;
+    setHist((h) => commit(h, applyAction(h.present, kind, frame.w, frame.h)));
+    setStatus({ kind: 'selecting' });
+  };
+
+  const onUndo = () => {
+    if (strokes.length) setStrokesAndDecode(strokes.slice(0, -1));
+    else setHist(undo);
+  };
+  const onRedo = () => setHist(redo);
+  const onReset = () => {
+    setHist(reset);
+    clearStrokes();
+  };
+
+  // Keyboard shortcuts for the region tools.
+  useEffect(() => {
+    if (!image || mode !== 'regions') return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'text'))) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) onRedo();
+        else onUndo();
+      } else if (mod && k === 'y') {
+        e.preventDefault();
+        onRedo();
+      } else if (mod) return;
+      else if (k === 'b') setTool('include');
+      else if (k === 'x') setTool((v) => (v === 'include' ? 'exclude' : 'include'));
+      else if (k === 'e') setTool('erase');
+      else if (k === '[') setBrush((b) => Math.max(4, b - 4));
+      else if (k === ']') setBrush((b) => Math.min(60, b + 4));
+      else if (k === 'enter' && candidate) confirmRegion();
+      else if (k === 'escape' && strokes.length) clearStrokes();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // ---- Export ----------------------------------------------------------------------
+  const exportAs = async (alphaMode: AlphaMode) => {
+    if (!image || !final) return;
     try {
       const client = await getClient();
       const copy = await fullCopy(image.bitmap);
-      const m = mask.data.slice();
+      const m = final.data.slice();
       const r = await client.call(
         {
           type: 'export',
           image: copy,
           mask: m,
-          maskWidth: mask.width,
-          maskHeight: mask.height,
-          mode,
+          maskWidth: final.width,
+          maskHeight: final.height,
+          mode: alphaMode,
           color: hexToRgb(color),
           ...(oversize ?? {}),
         },
         [copy, m.buffer],
         onProgress,
       );
-      const suffix = mode === 'cutout' ? 'cutout' : mode === 'mask' ? 'mask' : color.slice(1);
+      const suffix = alphaMode === 'cutout' ? 'cutout' : alphaMode === 'mask' ? 'mask' : color.slice(1);
       const file = `${baseName(image.name)}-${suffix}.png`;
       download(r.blob, file);
       setTimings((t) => ({ ...t, ...r.timings }));
@@ -239,9 +463,11 @@ export function App() {
 
   const busy = ['preparing', 'downloading', 'running', 'exporting'].includes(status.kind);
   const onPickError = (message: string) => setStatus({ kind: 'error', message });
+  const showRunButton = mode === 'cutout' && !present.useCutout;
+  const sidebarInfo = mode === 'regions' && info ? { ...info, notes: [...info.notes, ...samNotes] } : info;
 
   return (
-    <div className="app" data-state={status.kind} data-runs={runs}>
+    <div className="app" data-state={status.kind} data-runs={runs} data-decodes={decodes} data-mode={mode}>
       <PageDrop onFile={onFile} />
       <SiteHeader current="home" />
 
@@ -262,40 +488,96 @@ export function App() {
             <Pickers onFile={onFile} onError={onPickError} size="small" />
             <div className="card split" style={{ '--aspect': image.width / image.height } as React.CSSProperties}>
               <div className="card-main">
-              <div className="card-stage">
-                <BeforeAfter image={image} mask={mask} />
-                {busy && <BusyOverlay status={status} />}
-              </div>
-              <div className="card-bar">
-                {!mask ? (
-                  <button type="button" className="pill solid grow" onClick={() => removeBackground(image)} disabled={busy}>
-                    Remove background
-                  </button>
-                ) : (
-                  <>
-                    <button type="button" className="pill solid grow" onClick={() => exportAs('cutout')} disabled={busy} aria-label="Download PNG">
+                <div className="card-stage">
+                  {mode === 'cutout' ? (
+                    <BeforeAfter image={image} mask={final} />
+                  ) : (
+                    <RegionEditor
+                      image={image}
+                      alpha={final}
+                      regions={present.regions}
+                      candidate={candidate}
+                      candidateColor={CANDIDATE_COLOR}
+                      strokes={strokes}
+                      tool={tool}
+                      brush={brush}
+                      disabled={busy || samPhase !== 'ready'}
+                      onStroke={onStroke}
+                      onErase={onErase}
+                    />
+                  )}
+                  {busy && <BusyOverlay status={status} />}
+                </div>
+                <div className="card-bar">
+                  {showRunButton ? (
+                    <button type="button" className="pill solid grow" onClick={() => removeBackground(image)} disabled={busy}>
+                      Remove background
+                    </button>
+                  ) : (
+                    <button type="button" className="pill solid grow" onClick={() => exportAs('cutout')} disabled={busy || !final} aria-label="Download PNG">
                       Download<span className="hide-sm"> PNG</span>
                     </button>
-                    <button type="button" className="round" onClick={() => exportAs('mask')} disabled={busy} aria-label="Download mask" title="Download mask">
-                      <MaskIcon />
-                    </button>
-                    <label className="round swatch" title="Background color" style={{ '--swatch': color } as React.CSSProperties}>
-                      <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Background color" disabled={busy} />
-                    </label>
-                    <button type="button" className="round" onClick={() => exportAs('solid')} disabled={busy} aria-label="Download with color" title="Download with the chosen background color">
-                      <FillIcon />
-                    </button>
-                    <button type="button" className="round" onClick={() => removeBackground(image)} disabled={busy} aria-label="Run again" title="Run again with the current settings">
+                  )}
+                  {final && (
+                    <>
+                      <button type="button" className="round" onClick={() => exportAs('mask')} disabled={busy} aria-label="Download mask" title="Download mask">
+                        <MaskIcon />
+                      </button>
+                      <label className="round swatch" title="Background color" style={{ '--swatch': color } as React.CSSProperties}>
+                        <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Background color" disabled={busy} />
+                      </label>
+                      <button type="button" className="round" onClick={() => exportAs('solid')} disabled={busy} aria-label="Download with color" title="Download with the chosen background color">
+                        <FillIcon />
+                      </button>
+                    </>
+                  )}
+                  {mode === 'cutout' && present.useCutout && (
+                    <button type="button" className="round" onClick={() => removeBackground(image, true)} disabled={busy} aria-label="Run again" title="Run again with the current settings">
                       <RedoIcon />
                     </button>
-                  </>
+                  )}
+                  <button type="button" className="round" onClick={clear} aria-label="Close photo" title="Close photo">
+                    <CloseIcon />
+                  </button>
+                </div>
+              </div>
+              <aside className="settings" aria-label="Settings">
+                <ModeTabs mode={mode} onMode={onMode} disabled={busy} />
+                {mode === 'cutout' ? (
+                  <CutoutSettings pref={pref} onPref={onPref} model={model} onModel={onModel} disabled={busy} />
+                ) : (
+                  <RegionPanel
+                    image={image}
+                    phase={samPhase}
+                    tool={tool}
+                    onTool={setTool}
+                    brush={brush}
+                    onBrush={setBrush}
+                    hasStrokes={strokes.length > 0}
+                    candidates={candidates}
+                    picked={picked}
+                    onPick={setPicked}
+                    candidateColor={CANDIDATE_COLOR}
+                    fragmented={fragmented}
+                    cleanup={cleanup}
+                    onCleanup={setCleanup}
+                    onConfirm={confirmRegion}
+                    onClearStrokes={clearStrokes}
+                    regions={present.regions}
+                    onToggleRegion={toggleRegion}
+                    onDeleteRegion={deleteRegion}
+                    onRemove={() => act('remove')}
+                    onKeep={() => act('keep')}
+                    canUndo={hist.past.length > 0 || strokes.length > 0}
+                    canRedo={hist.future.length > 0}
+                    onUndo={onUndo}
+                    onRedo={onRedo}
+                    onReset={onReset}
+                    disabled={busy}
+                  />
                 )}
-                <button type="button" className="round" onClick={clear} aria-label="Close photo" title="Close photo">
-                  <CloseIcon />
-                </button>
-              </div>
-              </div>
-              <Settings pref={pref} onPref={onPref} info={info} disabled={busy} hint={!busy && <StatusLine status={status} />} />
+                <SidebarInfo info={sidebarInfo} hint={!busy && <StatusLine status={status} />} />
+              </aside>
             </div>
             <p className="meta" data-testid="image-size">
               {image.name}, {image.width} x {image.height}
@@ -304,6 +586,11 @@ export function App() {
               <p className="note" role="alert">
                 This image ({image.width} x {image.height}) is larger than this browser can export in one canvas. Downloads will be{' '}
                 {oversize.width} x {oversize.height}, the largest size supported here.
+              </p>
+            )}
+            {present.actions.length > 0 && (
+              <p className="meta" data-testid="applied">
+                Applied: {present.actions.map((a) => a.label).join(', ')}
               </p>
             )}
           </section>
@@ -326,9 +613,10 @@ function BusyOverlay({ status }: { status: Status }) {
   let pct: number | null = null;
   if (status.kind === 'downloading') {
     pct = status.total ? Math.round((status.loaded / status.total) * 100) : 0;
-    label = `Downloading the model, ${(status.loaded / 1e6).toFixed(1)} of ${(status.total / 1e6).toFixed(1)} MB`;
+    const what = status.what === 'selection' ? 'the selection model' : 'the model';
+    label = `Downloading ${what}, ${(status.loaded / 1e6).toFixed(1)} of ${(status.total / 1e6).toFixed(1)} MB`;
   } else if (status.kind === 'preparing') label = status.label;
-  else if (status.kind === 'running' || status.kind === 'loaded') label = 'Removing the background';
+  else if (status.kind === 'running') label = 'Removing the background';
   else if (status.kind === 'exporting') label = 'Preparing your full-size download';
   return (
     <div className="busy" role="status" aria-live="polite">
