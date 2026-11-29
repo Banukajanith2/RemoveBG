@@ -19,3 +19,6 @@ tests/fixtures/local/
 *.md
 *.MD
 !README.md
+
+# Netlify CLI link (site id)
+.netlify/
