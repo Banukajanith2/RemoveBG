@@ -1,7 +1,8 @@
 /// <reference types="vitest/config" />
 import { defineConfig, type Plugin, type Connect } from 'vite';
 import react from '@vitejs/plugin-react';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, HQ_MODEL, MODELS, SAM_DECODER, SAM_ENCODER } from './src/models/manifest.ts';
@@ -83,8 +84,45 @@ function localModels(): Plugin {
   };
 }
 
+/**
+ * Writes dist/sw.js from scripts/sw-template.js: the app shell list (HTML, JS, CSS, small
+ * files) and a version hash of the build. wasm and models are left out of the shell.
+ */
+function serviceWorker(): Plugin {
+  let outDir = 'dist';
+  let base = '/';
+  return {
+    name: 'service-worker',
+    apply: 'build',
+    configResolved(c) {
+      outDir = c.build.outDir;
+      base = c.base;
+    },
+    closeBundle() {
+      const dist = join(ROOT, outDir);
+      const files: string[] = [];
+      const walk = (dir: string, rel: string) => {
+        for (const name of readdirSync(dir)) {
+          const p = join(dir, name);
+          const r = rel ? `${rel}/${name}` : name;
+          if (statSync(p).isDirectory()) {
+            if (r !== 'models') walk(p, r);
+          } else if (!/\.(wasm|map)$/.test(name) && name !== 'sw.js' && name !== '_headers') files.push(r);
+        }
+      };
+      walk(dist, '');
+      const shell = [base, `${base}about/`, ...files.filter((f) => !f.endsWith('index.html')).map((f) => base + f)];
+      const hash = createHash('sha256');
+      for (const f of files.sort()) hash.update(f).update(readFileSync(join(dist, f)));
+      const version = hash.digest('hex').slice(0, 12);
+      const tpl = readFileSync(join(ROOT, 'scripts', 'sw-template.js'), 'utf8');
+      writeFileSync(join(dist, 'sw.js'), tpl.replace('__VERSION__', version).replace('__SHELL__', JSON.stringify(shell)));
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), localModels()],
+  plugins: [react(), localModels(), serviceWorker()],
   optimizeDeps: { exclude: ['onnxruntime-web'] },
   worker: { format: 'es' },
   build: {
