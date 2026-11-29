@@ -92,26 +92,6 @@ This repo's own site is wired up as `npm run deploy` (build, then a production d
 - **Headers:** `public/_headers` sets the Content Security Policy, the cross-origin isolation headers (needed for multithreaded WASM), and caching.
 - **Other static hosts:** any host works if it can send those headers.
 
-## Manual test checklist (GPU and phones)
-
-Automated tests cannot prove that WebGPU or phones work. To check a device:
-
-1. Open the site and choose a photo, ideally a person or an object against sky.
-2. Press **Remove background** with **Auto**. Note what the sidebar says after "Ran on".
-3. On a desktop, try **Fast GPU** and **High quality** if your browser has WebGPU.
-4. Open **Select regions**, paint across the sky, confirm, and press **Remove selected**.
-5. Download, then open the PNG and check its size and edges.
-6. Turn on airplane mode, reload, and repeat step 2.
-
-Please report:
-
-- the device, browser and version;
-- the GPU, which is shown after "Ran on";
-- the photo size;
-- the times shown after a run (add `?perf=1` to the address for details);
-- any message in the app;
-- any errors in the browser console.
-
 ## License
 
 The code is under the [MIT License](LICENSE). The models keep their own licenses (Apache-2.0 and MIT, see above).
