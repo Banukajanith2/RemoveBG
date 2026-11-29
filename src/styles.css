@@ -304,8 +304,13 @@ main {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   background: var(--check-b);
+}
+
+.card-main .card-stage {
+  flex: 1;
+  display: grid;
+  align-content: center;
 }
 
 .settings {
@@ -402,16 +407,37 @@ main {
 .settings-info {
   margin-top: auto;
   display: grid;
-  gap: 8px;
+  gap: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-info:not(:has(*)) {
+  display: none;
 }
 
 .settings-info p {
   margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
 }
 
 .settings-info .status {
   text-align: left;
   min-height: 0;
+  color: var(--muted);
+}
+
+.settings-info .status:empty {
+  display: none;
+}
+
+.active-line {
+  color: var(--muted);
+}
+
+.active-line strong {
+  color: var(--text);
 }
 
 @media (max-width: 860px) {

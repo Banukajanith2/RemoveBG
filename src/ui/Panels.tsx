@@ -77,18 +77,15 @@ export function Settings({
       <OptionGroup name="model" legend="Model" options={MODEL_OPTIONS} value="fast" onChange={() => {}} disabled={disabled} />
       <OptionGroup name="backend" legend="Backend" options={BACKEND_OPTIONS} value={pref} onChange={onPref} disabled={disabled} />
       <div className="settings-info">
-        <p className="muted small" id="model-help">
-          {info ? (
-            <>
-              Active: <strong data-testid="active-backend">{info.backend === 'webgpu' ? 'WebGPU' : 'WASM'}</strong>,{' '}
-              {getModel(info.modelId).label}
-              {info.backend === 'wasm' && `, ${info.threads} thread${info.threads === 1 ? '' : 's'}`}
-              {info.adapter && ` (${info.adapter})`}.
-            </>
-          ) : (
-            'The backend is picked when you remove a background.'
-          )}
-        </p>
+        {hint}
+        {info && (
+          <p className="active-line" id="model-help">
+            Ran on <strong data-testid="active-backend">{info.backend === 'webgpu' ? 'WebGPU' : 'WASM'}</strong>
+            {info.backend === 'wasm' && `, ${info.threads} thread${info.threads === 1 ? '' : 's'}`}
+            {info.adapter && `, ${info.adapter}`}
+            <span className="visually-hidden">, {getModel(info.modelId).label}</span>
+          </p>
+        )}
         {info && !info.crossOriginIsolated && (
           <p className="note small">This page is not cross-origin isolated, so the CPU path runs on a single thread (slower).</p>
         )}
@@ -97,7 +94,6 @@ export function Settings({
             {n}
           </p>
         ))}
-        {hint}
       </div>
     </aside>
   );

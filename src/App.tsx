@@ -351,7 +351,7 @@ function BusyOverlay({ status }: { status: Status }) {
 function StatusLine({ status }: { status: Status }) {
   let body: React.ReactNode = null;
   if (status.kind === 'loaded') body = <p className="muted">Pick your settings, then press Remove background.</p>;
-  else if (status.kind === 'ready') body = <p>Done. Drag across the image to compare before and after.</p>;
+  else if (status.kind === 'ready') body = <p>Done. Drag across the photo to compare.</p>;
   else if (status.kind === 'exported')
     body = (
       <p data-testid="exported">
