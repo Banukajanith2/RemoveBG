@@ -83,7 +83,11 @@ export default defineConfig({
   plugins: [react(), localModels()],
   optimizeDeps: { exclude: ['onnxruntime-web'] },
   worker: { format: 'es' },
-  build: { target: 'es2022', chunkSizeWarningLimit: 1500 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 1500,
+    rollupOptions: { input: { main: join(ROOT, 'index.html'), about: join(ROOT, 'about', 'index.html') } },
+  },
   server: { headers: ISOLATION },
   preview: { headers: { ...ISOLATION, 'Content-Security-Policy': CSP } },
   test: {
