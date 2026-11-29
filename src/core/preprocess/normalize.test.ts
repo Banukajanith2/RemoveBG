@@ -57,6 +57,15 @@ describe('manifest', () => {
     }
   });
 
+  it('High quality (BiRefNet) uses ImageNet normalization, sigmoid output, WebGPU only, MIT', () => {
+    const m = MODELS.find((x) => x.id === 'birefnet-lite-fp16')!;
+    expect(m.preprocess).toEqual(IMAGENET_PREPROCESS);
+    expect(m.output.post).toBe('sigmoid');
+    expect(m.backends).toEqual(['webgpu']);
+    expect(m.license).toBe('MIT');
+    expect(m.selfTest?.thumb.length).toBe(256);
+  });
+
   it('served models have pinned sizes and hashes', () => {
     for (const m of MODELS) {
       expect(m.bytes, m.id).toBeGreaterThan(0);

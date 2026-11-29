@@ -64,6 +64,7 @@ test('About page is reachable and lists the model license', async ({ page }) => 
   await expect(page).toHaveURL(/\/about\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Private by design');
   await expect(page.getByRole('cell', { name: 'Apache-2.0' })).toHaveCount(4); // ISNet x2, SAM encoder, SAM decoder
+  await expect(page.getByRole('cell', { name: 'MIT', exact: true })).toHaveCount(3); // BiRefNet, ORT, React
   await expect(page.getByText('MobileSAM image encoder (TinyViT)')).toBeVisible();
   await page.getByRole('link', { name: 'Remove a background' }).click();
   await expect(page.getByRole('button', { name: 'Choose photo' })).toBeVisible();
@@ -85,3 +86,20 @@ for (const vp of [
     expect(scroll).toBeLessThanOrEqual(client);
   });
 }
+
+test('GPU-only models are disabled on the CPU backend', async ({ page }) => {
+  await page.goto('/?backend=wasm');
+  await page.setInputFiles('#file-input', 'tests/fixtures/landscape-1920x1080.jpg');
+  await expect(page.locator('input[value="hq"]')).toBeDisabled();
+  await expect(page.locator('input[value="fast-gpu"]')).toBeDisabled();
+  await expect(page.locator('input[value="fast"]')).toBeEnabled();
+});
+
+test('a GPU-only model is never run on the CPU, even when forced in the URL', async ({ page }) => {
+  await page.goto('/?backend=wasm&model=birefnet-lite-fp16&perf=1');
+  await page.setInputFiles('#file-input', 'tests/fixtures/exif-rotate-90.jpg');
+  await page.getByRole('button', { name: 'Remove background' }).click();
+  await expect(page.locator('.app')).toHaveAttribute('data-state', 'ready', { timeout: 200_000 });
+  await expect(page.getByTestId('active-backend')).toHaveText('WASM');
+  await expect(page.locator('#model-help')).toContainText('Fast (ISNet, int8 weights)');
+});

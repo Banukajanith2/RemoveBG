@@ -29,6 +29,7 @@ export interface BackendInfo {
 }
 
 export type SelfTestOutcome = 'pass' | 'fail';
+export type CutoutChoice = 'fast' | 'fast-gpu' | 'hq';
 
 export interface Timings {
   [k: string]: number;
@@ -62,8 +63,8 @@ export type Request =
       modelOverride?: string | undefined;
       /** Remembered WebGPU self-test outcomes, so the test runs once per device and model. */
       selfTests?: Record<string, SelfTestOutcome>;
-      /** Use the faster fp16 cut-out model when running on WebGPU. */
-      gpuFastModel?: boolean;
+      /** Which cut-out model: Fast (default), Fast GPU (fp16) or High quality (BiRefNet). The last two need WebGPU. */
+      cutoutChoice?: CutoutChoice;
     }
   | { type: 'sam-encode'; image: ImageBitmap; key: string }
   | {
@@ -122,9 +123,9 @@ export interface ResultMap {
 export type Progress =
   | { phase: 'download'; loaded: number; total: number; cached: boolean; what?: 'cutout' | 'selection' }
   | { phase: 'encode'; backend: Backend }
-  | { phase: 'init'; backend: Backend }
-  | { phase: 'selftest'; backend: Backend }
-  | { phase: 'infer' }
+  | { phase: 'init'; backend: Backend; modelId: string }
+  | { phase: 'selftest'; backend: Backend; modelId: string }
+  | { phase: 'infer'; backend: Backend; modelId: string }
   | { phase: 'export' };
 
 export type ToWorker = { id: number } & Request;

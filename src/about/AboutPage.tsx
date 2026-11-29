@@ -1,4 +1,4 @@
-import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, MODELS, SAM_DECODER, SAM_ENCODER, SOURCES } from '../models/manifest';
+import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, HQ_MODEL, MODELS, SAM_DECODER, SAM_ENCODER, SOURCES } from '../models/manifest';
 import { REPO_URL, SiteFooter, SiteHeader } from '../ui/Chrome';
 
 const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
@@ -15,7 +15,7 @@ const COMPARE: [string, string, string][] = [
 ];
 
 export function AboutPage() {
-  const shipped = new Set([...Object.values(DEFAULT_CUTOUT_MODEL), GPU_FAST_MODEL]);
+  const shipped = new Set([...Object.values(DEFAULT_CUTOUT_MODEL), GPU_FAST_MODEL, HQ_MODEL]);
   return (
     <div className="app">
       <SiteHeader current="about" />

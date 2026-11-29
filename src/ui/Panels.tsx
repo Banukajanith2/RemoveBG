@@ -8,12 +8,12 @@ interface Option<T extends string> {
   disabled?: boolean;
 }
 
-export type ModelChoice = 'fast' | 'fast-gpu';
+export type ModelChoice = 'fast' | 'fast-gpu' | 'hq';
 
-const MODEL_OPTIONS: Option<ModelChoice | 'hq'>[] = [
+const MODEL_OPTIONS: Option<ModelChoice>[] = [
   { value: 'fast', title: 'Fast', detail: 'ISNet, 47 MB, GPU or CPU' },
   { value: 'fast-gpu', title: 'Fast GPU', detail: 'ISNet fp16, 90 MB, about 30% faster on GPU' },
-  { value: 'hq', title: 'High quality', detail: 'BiRefNet lite, coming later', disabled: true },
+  { value: 'hq', title: 'High quality', detail: 'BiRefNet lite, 123 MB, GPU only. Cleaner edges, slower' },
 ];
 
 const BACKEND_OPTIONS: Option<BackendPref>[] = [
@@ -86,10 +86,10 @@ export function CutoutSettings({
   onModel: (m: ModelChoice) => void;
   disabled?: boolean;
 }) {
-  const options = MODEL_OPTIONS.map((o) => (o.value === 'fast-gpu' && pref === 'wasm' ? { ...o, disabled: true, detail: 'Needs the GPU backend' } : o));
+  const options = MODEL_OPTIONS.map((o) => (o.value !== 'fast' && pref === 'wasm' ? { ...o, disabled: true, detail: 'Needs the GPU backend' } : o));
   return (
     <>
-      <OptionGroup name="model" legend="Model" options={options} value={model} onChange={(v) => v !== 'hq' && onModel(v)} disabled={disabled} />
+      <OptionGroup name="model" legend="Model" options={options} value={model} onChange={onModel} disabled={disabled} />
       <OptionGroup name="backend" legend="Backend" options={BACKEND_OPTIONS} value={pref} onChange={onPref} disabled={disabled} />
     </>
   );

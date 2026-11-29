@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, MODELS, SAM_DECODER, SAM_ENCODER } from './src/models/manifest.ts';
+import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, HQ_MODEL, MODELS, SAM_DECODER, SAM_ENCODER } from './src/models/manifest.ts';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const MODELS_CACHE = join(ROOT, 'models-cache');
@@ -33,7 +33,7 @@ export const CSP = [
 
 /** Files that ship in dist/models: only the defaults the app loads. */
 const SHIPPED = new Set([
-  ...[...Object.values(DEFAULT_CUTOUT_MODEL), GPU_FAST_MODEL].map((id) => MODELS.find((m) => m.id === id)!.file),
+  ...[...Object.values(DEFAULT_CUTOUT_MODEL), GPU_FAST_MODEL, HQ_MODEL].map((id) => MODELS.find((m) => m.id === id)!.file),
   SAM_ENCODER.file,
   SAM_DECODER.file,
 ]);

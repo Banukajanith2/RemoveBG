@@ -1,7 +1,7 @@
 // Inference worker. Owns the ORT runtime and sessions so the main thread stays responsive.
 
 import type { InferenceSession, Tensor } from 'onnxruntime-web';
-import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, SAM_DECODER, SAM_ENCODER, getModel, type Backend, type ModelSpec } from '../models/manifest';
+import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, HQ_MODEL, SAM_DECODER, SAM_ENCODER, getModel, type Backend, type ModelSpec } from '../models/manifest';
 import { lowResToMask, SAM_LOWRES } from '../core/geometry/sam';
 import { rgbaToNCHW } from '../core/preprocess/normalize';
 import { minMaxNormalize, sigmoid, unitToUint8 } from '../core/mask/post';
@@ -13,6 +13,7 @@ import { AppError, classifyError } from './errors';
 import type {
   BackendInfo,
   BackendPref,
+  CutoutChoice,
   CutoutResult,
   ExportResult,
   FromWorker,
@@ -41,7 +42,7 @@ let config: {
   pref: BackendPref;
   modelOverride?: string | undefined;
   selfTests: Record<string, SelfTestOutcome>;
-  gpuFastModel?: boolean | undefined;
+  cutoutChoice?: CutoutChoice | undefined;
 } = { flavor: 'wasm', pref: 'auto', selfTests: {} };
 let adapterPromise: Promise<string | null> | null = null;
 const getAdapter = () => (adapterPromise ??= webgpuAdapter());
@@ -135,11 +136,16 @@ async function ensureSession(id: number, timings: Timings): Promise<Active> {
 
     const records: Record<string, SelfTestOutcome> = {};
     for (const backend of candidates) {
-      const wanted = config.gpuFastModel && backend === 'webgpu' ? GPU_FAST_MODEL : DEFAULT_CUTOUT_MODEL[backend];
-      if (config.gpuFastModel && backend === 'wasm' && !config.modelOverride) {
-        notes.push('The Fast GPU model needs WebGPU, so the Fast model was used.');
+      const choice = config.cutoutChoice ?? 'fast';
+      const gpuModel = choice === 'hq' ? HQ_MODEL : choice === 'fast-gpu' ? GPU_FAST_MODEL : DEFAULT_CUTOUT_MODEL.webgpu;
+      const wanted = backend === 'webgpu' ? gpuModel : DEFAULT_CUTOUT_MODEL.wasm;
+      if (choice !== 'fast' && backend === 'wasm' && !config.modelOverride) {
+        const what = choice === 'hq' ? 'High quality' : 'Fast GPU';
+        notes.push(`The ${what} model needs WebGPU, so the Fast model was used.`);
       }
-      const spec = getModel(config.modelOverride ?? wanted);
+      let spec = getModel(config.modelOverride ?? wanted);
+      // Hard rule: GPU-only models (High quality, Fast GPU) never run on the CPU path.
+      if (!spec.backends.includes(backend)) spec = getModel(DEFAULT_CUTOUT_MODEL[backend]);
       const ortVersion: string = (runtime!.ort.env.versions as { web?: string } | undefined)?.web ?? 'unknown';
       const testKey = `${spec.id}|${spec.sha256.slice(0, 8)}|${adapter}|ort-${ortVersion}`;
       if (backend === 'webgpu' && config.selfTests[testKey] === 'fail') {
@@ -149,7 +155,7 @@ async function ensureSession(id: number, timings: Timings): Promise<Active> {
       const tl = performance.now();
       const bytes = await loadModelBytes(spec, (p) => progress(id, { phase: 'download', what: 'cutout', ...p }));
       timings.modelLoadMs = performance.now() - tl;
-      progress(id, { phase: 'init', backend });
+      progress(id, { phase: 'init', backend, modelId: spec.id });
       let session: InferenceSession;
       const ts = performance.now();
       try {
@@ -161,7 +167,7 @@ async function ensureSession(id: number, timings: Timings): Promise<Active> {
       }
       timings.sessionCreateMs = performance.now() - ts;
       if (backend === 'webgpu' && config.selfTests[testKey] !== 'pass') {
-        progress(id, { phase: 'selftest', backend });
+        progress(id, { phase: 'selftest', backend, modelId: spec.id });
         const tt = performance.now();
         let r: { ok: boolean; reason?: string };
         try {
@@ -201,7 +207,7 @@ async function ensureSession(id: number, timings: Timings): Promise<Active> {
 async function cutout(id: number, image: ImageBitmap): Promise<CutoutResult> {
   const timings: Timings = {};
   const { session, spec, info } = await ensureSession(id, timings);
-  progress(id, { phase: 'infer' });
+  progress(id, { phase: 'infer', backend: info.backend, modelId: spec.id });
   const { width: w, height: h } = spec.input;
   const tp = performance.now();
   const canvas = new OffscreenCanvas(w, h);
@@ -337,11 +343,11 @@ async function ensureSam(id: number, timings: Timings): Promise<Sam> {
       const key = `${SAM_ENCODER.id}|${SAM_ENCODER.sha256.slice(0, 8)}|${adapter}|ort-${ortVersion}`;
       if (adapter && config.selfTests[key] !== 'fail') {
         try {
-          progress(id, { phase: 'init', backend: 'webgpu' });
+          progress(id, { phase: 'init', backend: 'webgpu', modelId: SAM_ENCODER.id });
           const s = await createSession('webgpu', encBytes);
           let ok = config.selfTests[key] === 'pass';
           if (!ok) {
-            progress(id, { phase: 'selftest', backend: 'webgpu' });
+            progress(id, { phase: 'selftest', backend: 'webgpu', modelId: SAM_ENCODER.id });
             const tt = performance.now();
             const r = await samSelfTest(s);
             timings.samSelfTestMs = performance.now() - tt;
@@ -426,7 +432,7 @@ scope.onmessage = async (ev: MessageEvent<ToWorker>) => {
           pref: msg.pref,
           modelOverride: msg.modelOverride,
           selfTests: msg.selfTests ?? {},
-          gpuFastModel: msg.gpuFastModel,
+          cutoutChoice: msg.cutoutChoice,
         };
         post({ id: msg.id, kind: 'ok', result: { ok: true } });
         break;

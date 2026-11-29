@@ -81,3 +81,28 @@ test('fast gpu option loads the fp16 model on WebGPU', async ({ page }) => {
   appendFileSync(OUT, `=== fast gpu option\n  ${line}\n  ${perf}\n`);
   expect(line).toContain('fp16');
 });
+
+test('high quality (BiRefNet) on WebGPU', async ({ page }) => {
+  mkdirSync('test-results', { recursive: true });
+  const errors: string[] = [];
+  page.on('console', (m) => (m.type() === 'error' || m.type() === 'warning') && errors.push(m.text().slice(0, 200)));
+  await page.goto('/?backend=webgpu&perf=1');
+  await page.setInputFiles('#file-input', PHOTO);
+  await page.locator('input[value="hq"]').check();
+  await page.getByRole('button', { name: 'Remove background' }).click();
+  await expect(page.locator('.app')).toHaveAttribute('data-state', /ready|error/, { timeout: 240_000 });
+  const state = await page.locator('.app').getAttribute('data-state');
+  const err = state === 'error' ? await page.locator('.error').first().textContent() : '';
+  const line = state === 'ready' ? await page.locator('#model-help').textContent() : '';
+  const notes = await page.locator('.settings .note').allTextContents();
+  const perf = state === 'ready' ? (await page.getByTestId('perf').innerText()).replace(/\n(\d)/g, ' $1').split('\n').slice(1).join(', ') : '';
+  let warm = '';
+  if (state === 'ready') {
+    await page.getByRole('button', { name: 'Run again' }).click();
+    await expect(page.locator('.app')).toHaveAttribute('data-runs', '2', { timeout: 120_000 });
+    warm = (await page.getByTestId('perf').innerText()).match(/inferMs\s+(\d+)/)?.[1] ?? '';
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download PNG' }).click()]);
+    await dl.saveAs('test-results/hq-cutout.png');
+  }
+  appendFileSync(OUT, `=== high quality\n  state=${state} ${err}\n  ${line}\n  notes: ${notes.join(' | ') || 'none'}\n  first: ${perf}\n  warm inferMs: ${warm}\n  console: ${errors.slice(0, 5).join(' || ') || 'none'}\n`);
+});
