@@ -1,0 +1,6 @@
+# Deploy from a local build so the model files come from models-cache (they are not in git):
+#   npm run build
+#   npx netlify-cli deploy --prod --dir=dist
+# Headers live in public/_headers (copied into dist).
+[build]
+  publish = "dist"
