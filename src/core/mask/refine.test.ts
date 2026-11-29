@@ -46,14 +46,14 @@ describe('refineMask', () => {
         mask[y * w + x] = x < 32 ? 255 : 0;
         guide.set(x < 30 ? [230, 120, 60, 255] : [20, 30, 200, 255], (y * w + x) * 4);
       }
-    const out = refineMask(mask, guide, w, h, { radius: 3, eps: 1e-3 });
+    const out = refineMask(mask, guide, w, h, { radius: 3, eps: 1e-3, contrast: 1, band: 3 });
     expect(out[4 * w + 2]).toBe(255); // far inside
     expect(out[4 * w + 60]).toBe(0); // far outside
     expect(out[4 * w + 31]).toBeLessThan(255); // the mask edge moves toward the photo edge at x = 30
   });
 
   it('radius scales with the working size', () => {
-    expect(refineOptions(2048, 1365).radius).toBe(8);
+    expect(refineOptions(1920, 1280)).toEqual({ radius: 4, eps: 1e-4, contrast: 1.5, band: 3 });
     expect(refineOptions(512, 300).radius).toBe(2);
   });
 });

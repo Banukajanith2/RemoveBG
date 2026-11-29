@@ -71,11 +71,19 @@ export interface RefineOptions {
   radius: number;
   /** Regularization: smaller follows the photo's edges more closely. */
   eps: number;
+  /** Contrast around 0.5 after filtering, to avoid soft halos (1 = none). */
+  contrast: number;
+  /** Half width of the edge band that may change, in pixels. */
+  band: number;
 }
 
-/** Radius scaled to the working size (8 px at 2048). */
+/**
+ * Tuned on a real photo (helmet and wheel edges): a small window, low eps and a mild
+ * contrast give cleaner edges without halos. Larger windows or eps made light halos.
+ */
 export function refineOptions(w: number, h: number): RefineOptions {
-  return { radius: Math.max(2, Math.round(Math.max(w, h) / 256)), eps: 1e-3 };
+  const radius = Math.max(2, Math.round(Math.max(w, h) / 480));
+  return { radius, eps: 1e-4, contrast: 1.5, band: Math.max(2, Math.round(radius * 0.75)) };
 }
 
 /**
@@ -88,12 +96,12 @@ export function refineMask(mask: Uint8Array, guideRgba: Uint8ClampedArray | Uint
   for (let i = 0; i < p.length; i++) p[i] = mask[i]! / 255;
   const q = guidedFilter(luma(guideRgba), p, w, h, opt.radius, opt.eps);
   // Transition band: where the box-smoothed mask is neither ~0 nor ~1.
-  const band = boxMean(p, w, h, opt.radius);
+  const band = boxMean(p, w, h, opt.band);
   const out = new Uint8Array(w * h);
   for (let i = 0; i < out.length; i++) {
     const s = band[i]!;
     if (s <= 0.002 || s >= 0.998) out[i] = mask[i]!;
-    else out[i] = Math.max(0, Math.min(255, Math.round(q[i]! * 255)));
+    else out[i] = Math.max(0, Math.min(255, Math.round(((q[i]! - 0.5) * opt.contrast + 0.5) * 255)));
   }
   return out;
 }
