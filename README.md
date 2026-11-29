@@ -2,6 +2,8 @@
 
 A free background remover that runs entirely in your browser. Your photos are never uploaded, stored or sent anywhere: the AI models are downloaded once to your device and every pixel is processed locally.
 
+**Live: [removebg-banuka.netlify.app](https://removebg-banuka.netlify.app)**
+
 Built by [Banuka Janith](https://github.com/Banukajanith2).
 
 ## What it does
@@ -83,6 +85,8 @@ npm run build                                   # fails if any file in dist is o
 npx netlify-cli deploy --dir=dist               # draft URL to check first
 npx netlify-cli deploy --dir=dist --prod
 ```
+
+This repo's own site is wired up as `npm run deploy` (build, then a production deploy to the linked Netlify site).
 
 - **About `dist`:** it's about 335 MB in total, mostly models in 8 MB parts. A visitor only downloads what they use: about 15 to 29 MB of runtime plus 47 MB for the Fast model, and more only if they choose other models or region selection.
 - **Headers:** `public/_headers` sets the Content Security Policy, the cross-origin isolation headers (needed for multithreaded WASM), and caching.

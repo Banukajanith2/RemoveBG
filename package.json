@@ -15,7 +15,8 @@
     "test:e2e": "playwright test",
     "models": "node scripts/fetch-models.mjs",
     "models:build": "node scripts/build-models.mjs",
-    "check:dashes": "node scripts/check-no-em-dash.mjs"
+    "check:dashes": "node scripts/check-no-em-dash.mjs",
+    "deploy": "npm run build && npx -y netlify-cli@27.20.1 deploy --dir=dist --no-build --prod --site 9db05c5e-d62a-49e0-bb08-b825a6587448"
   },
   "dependencies": {
     "onnxruntime-web": "1.31.1",
