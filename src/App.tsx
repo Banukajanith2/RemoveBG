@@ -25,6 +25,7 @@ import type { AlphaMode, Mask } from './core/mask/upscale';
 import type { Pt } from './core/geometry/view';
 import { BeforeAfter } from './ui/BeforeAfter';
 import { PageDrop, Pickers } from './ui/Pickers';
+import { HeroDeco } from './ui/HeroDeco';
 import { CutoutSettings, ModeTabs, PerfReadout, SidebarInfo, type Mode, type ModelChoice } from './ui/Panels';
 import { RegionEditor, type Tool } from './ui/RegionEditor';
 import { RegionPanel, type Candidate } from './ui/RegionPanel';
@@ -507,6 +508,7 @@ export function App() {
   return (
     <div className="app" data-state={status.kind} data-runs={runs} data-decodes={decodes} data-mode={mode}>
       <PageDrop onFile={onFile} />
+      {!image && <HeroDeco />}
       <SiteHeader current="home" />
 
       <main className={image ? 'main-work' : 'main-home'}>
