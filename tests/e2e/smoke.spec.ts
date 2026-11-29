@@ -1,0 +1,56 @@
+// Smoke tests on the WASM path (the only path asserted automatically).
+import { expect, test } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { alphaAt, downloadPng, setColor, uploadAndCut } from './helpers';
+
+const LOCAL_PHOTO = 'tests/fixtures/local/testimg.jpg';
+
+test('WASM cut-out exports a PNG with alpha at exactly the original size (1920x1080)', async ({ page }) => {
+  await page.goto('/?backend=wasm&perf=1');
+  await expect(page.getByText('Your photos never leave this device.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Banuka Janith' })).toHaveAttribute('href', 'https://github.com/Banukajanith2');
+  await uploadAndCut(page, 'tests/fixtures/landscape-1920x1080.jpg');
+  await expect(page.getByTestId('image-size')).toContainText('1920 x 1080');
+  await expect(page.getByTestId('active-backend')).toHaveText('WASM');
+
+  const png = await downloadPng(page);
+  expect(png.info).toEqual({ width: 1920, height: 1080, bitDepth: 8, colorType: 6 });
+  await expect(page.getByTestId('exported')).toContainText('1920 x 1080');
+
+  const mask = await downloadPng(page, 'Download mask');
+  expect([mask.info.width, mask.info.height]).toEqual([1920, 1080]);
+
+  const solid = await downloadPng(page, 'Download with color');
+  expect([solid.info.width, solid.info.height]).toEqual([1920, 1080]);
+});
+
+test('EXIF orientation is respected and kept in the export', async ({ page }) => {
+  await page.goto('/?backend=wasm');
+  // Stored as 300x200 with Orientation 6, so it displays as 200x300.
+  await uploadAndCut(page, 'tests/fixtures/exif-rotate-90.jpg');
+  await expect(page.getByTestId('image-size')).toContainText('200 x 300');
+  const png = await downloadPng(page);
+  expect([png.info.width, png.info.height]).toEqual([200, 300]);
+});
+
+test('real photo (local only): subject kept, sky removed', async ({ page }) => {
+  test.skip(!existsSync(LOCAL_PHOTO), `put a photo at ${LOCAL_PHOTO} to run this test`);
+  await page.goto('/?backend=wasm&perf=1');
+  await uploadAndCut(page, LOCAL_PHOTO);
+  const [, w, h] = /(\d+) x (\d+)/.exec((await page.getByTestId('image-size').textContent()) ?? '')!;
+  const png = await downloadPng(page);
+  expect([png.info.width, png.info.height]).toEqual([Number(w), Number(h)]);
+  // Top corners are sky in the test photo, so they should be transparent.
+  const [tl, tr] = await alphaAt(page, png.bytes, [
+    [0.02, 0.02],
+    [0.98, 0.02],
+  ]);
+  expect(tl).toBeLessThan(20);
+  expect(tr).toBeLessThan(20);
+  console.log(`local photo ${w}x${h}: ${(await page.getByTestId('perf').innerText()).replace(/\n(\d)/g, ' $1').split('\n').join(', ')}`);
+  // Saved for manual inspection only (test-results is git-ignored).
+  await writeFile('test-results/local-cutout.png', png.bytes);
+  await setColor(page, '#e0322b');
+  await writeFile('test-results/local-on-red.png', (await downloadPng(page, 'Download with color')).bytes);
+});
