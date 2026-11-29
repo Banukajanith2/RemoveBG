@@ -1,7 +1,8 @@
 // Inference worker. Owns the ORT runtime and sessions so the main thread stays responsive.
 
 import type { InferenceSession, Tensor } from 'onnxruntime-web';
-import { DEFAULT_CUTOUT_MODEL, getModel, type Backend, type ModelSpec } from '../models/manifest';
+import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, SAM_DECODER, SAM_ENCODER, getModel, type Backend, type ModelSpec } from '../models/manifest';
+import { lowResToMask, SAM_LOWRES } from '../core/geometry/sam';
 import { rgbaToNCHW } from '../core/preprocess/normalize';
 import { minMaxNormalize, sigmoid, unitToUint8 } from '../core/mask/post';
 import { judgeSelfTest, selfTestImage, thumb16 } from '../core/selftest';
@@ -18,6 +19,8 @@ import type {
   OrtFlavor,
   ProbeResult,
   Progress,
+  SamDecodeResult,
+  SamEncodeResult,
   SelfTestOutcome,
   ToWorker,
   Timings,
@@ -38,7 +41,10 @@ let config: {
   pref: BackendPref;
   modelOverride?: string | undefined;
   selfTests: Record<string, SelfTestOutcome>;
+  gpuFastModel?: boolean | undefined;
 } = { flavor: 'wasm', pref: 'auto', selfTests: {} };
+let adapterPromise: Promise<string | null> | null = null;
+const getAdapter = () => (adapterPromise ??= webgpuAdapter());
 let runtime: LoadedOrt | null = null;
 interface Active {
   session: InferenceSession;
@@ -119,7 +125,7 @@ async function ensureSession(id: number, timings: Timings): Promise<Active> {
     const candidates: Backend[] = [];
     let adapter: string | null = null;
     if (config.pref !== 'wasm' && config.flavor === 'webgpu') {
-      adapter = await webgpuAdapter();
+      adapter = await getAdapter();
       if (adapter) candidates.push('webgpu');
       else notes.push('WebGPU is not available in this browser, using WASM.');
     } else if (config.pref === 'webgpu') {
@@ -129,7 +135,11 @@ async function ensureSession(id: number, timings: Timings): Promise<Active> {
 
     const records: Record<string, SelfTestOutcome> = {};
     for (const backend of candidates) {
-      const spec = getModel(config.modelOverride ?? DEFAULT_CUTOUT_MODEL[backend]);
+      const wanted = config.gpuFastModel && backend === 'webgpu' ? GPU_FAST_MODEL : DEFAULT_CUTOUT_MODEL[backend];
+      if (config.gpuFastModel && backend === 'wasm' && !config.modelOverride) {
+        notes.push('The Fast GPU model needs WebGPU, so the Fast model was used.');
+      }
+      const spec = getModel(config.modelOverride ?? wanted);
       const ortVersion: string = (runtime!.ort.env.versions as { web?: string } | undefined)?.web ?? 'unknown';
       const testKey = `${spec.id}|${spec.sha256.slice(0, 8)}|${adapter}|ort-${ortVersion}`;
       if (backend === 'webgpu' && config.selfTests[testKey] === 'fail') {
@@ -137,7 +147,7 @@ async function ensureSession(id: number, timings: Timings): Promise<Active> {
         continue;
       }
       const tl = performance.now();
-      const bytes = await loadModelBytes(spec, (p) => progress(id, { phase: 'download', ...p }));
+      const bytes = await loadModelBytes(spec, (p) => progress(id, { phase: 'download', what: 'cutout', ...p }));
       timings.modelLoadMs = performance.now() - tl;
       progress(id, { phase: 'init', backend });
       let session: InferenceSession;
@@ -237,12 +247,187 @@ function probe(width: number, height: number): ProbeResult {
   return { fits, maxSupported: fits ? { width, height } : probeMaxCanvas(width, height) };
 }
 
+// ---------------------------------------------------------------------------------------
+// Region selection (MobileSAM). The encoder runs once per photo and its embedding stays
+// here; the small decoder runs on the CPU for every stroke change.
+
+interface Sam {
+  encoder: InferenceSession;
+  decoder: InferenceSession;
+  backend: Backend;
+  notes: string[];
+  records: Record<string, SelfTestOutcome>;
+}
+let sam: Sam | null = null;
+let samLoading: Promise<Sam> | null = null;
+let embedding: { key: string; data: Float32Array } | null = null;
+
+/** RGBA to HWC float RGB 0..255, the Acly encoder's input format. */
+function rgbaToHWC(rgba: Uint8ClampedArray): Float32Array {
+  const n = rgba.length / 4;
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    out[i * 3] = rgba[i * 4]!;
+    out[i * 3 + 1] = rgba[i * 4 + 1]!;
+    out[i * 3 + 2] = rgba[i * 4 + 2]!;
+  }
+  return out;
+}
+
+async function runEncoder(session: InferenceSession, hwc: Float32Array, w: number, h: number): Promise<Float32Array> {
+  const { ort } = runtime!;
+  const input = new ort.Tensor('float32', hwc, [h, w, 3]);
+  let out: InferenceSession.OnnxValueMapType | undefined;
+  try {
+    out = await session.run({ input_image: input });
+    const t = out.image_embeddings as Tensor;
+    const data = (t.location === 'cpu' ? t.data : await t.getData()) as Float32Array;
+    return new Float32Array(data); // own copy, the tensor is disposed below
+  } finally {
+    input.dispose();
+    if (out) for (const v of Object.values(out)) (v as Tensor).dispose();
+  }
+}
+
+async function samSelfTest(session: InferenceSession): Promise<{ ok: boolean; reason?: string }> {
+  const rgba = selfTestImage(1024);
+  const emb = await runEncoder(session, rgbaToHWC(rgba), 1024, 1024);
+  const ref = SAM_ENCODER.selfTest.channelMeans;
+  const hw = 64 * 64;
+  let diff = 0;
+  for (let c = 0; c < 256; c++) {
+    let sum = 0;
+    for (let i = 0; i < hw; i++) {
+      const v = emb[c * hw + i]!;
+      if (!Number.isFinite(v)) return { ok: false, reason: 'output contains NaN or Infinity' };
+      sum += v;
+    }
+    diff += Math.abs(sum / hw - ref[c]!);
+  }
+  diff /= 256;
+  return diff <= SAM_ENCODER.selfTest.maxMeanAbsDiff
+    ? { ok: true }
+    : { ok: false, reason: `output differs from reference (${diff.toFixed(3)})` };
+}
+
+async function ensureSam(id: number, timings: Timings): Promise<Sam> {
+  if (sam) return sam;
+  if (samLoading) return samLoading;
+  samLoading = (async (): Promise<Sam> => {
+    runtime ??= await loadOrt(config.flavor);
+    const t0 = performance.now();
+    // One progress bar for both files.
+    const total = SAM_ENCODER.bytes + SAM_DECODER.bytes;
+    const encBytes = await loadModelBytes(SAM_ENCODER, (p) =>
+      progress(id, { phase: 'download', what: 'selection', loaded: p.loaded, total, cached: p.cached }),
+    );
+    const decBytes = await loadModelBytes(SAM_DECODER, (p) =>
+      progress(id, { phase: 'download', what: 'selection', loaded: SAM_ENCODER.bytes + p.loaded, total, cached: p.cached }),
+    );
+    timings.samLoadMs = performance.now() - t0;
+    const notes: string[] = [];
+    const records: Record<string, SelfTestOutcome> = {};
+    const decoder = await createSession('wasm', decBytes);
+
+    let encoder: InferenceSession | null = null;
+    let backend: Backend = 'wasm';
+    if (config.pref !== 'wasm' && config.flavor === 'webgpu') {
+      const adapter = await getAdapter();
+      const ortVersion: string = (runtime!.ort.env.versions as { web?: string } | undefined)?.web ?? 'unknown';
+      const key = `${SAM_ENCODER.id}|${SAM_ENCODER.sha256.slice(0, 8)}|${adapter}|ort-${ortVersion}`;
+      if (adapter && config.selfTests[key] !== 'fail') {
+        try {
+          progress(id, { phase: 'init', backend: 'webgpu' });
+          const s = await createSession('webgpu', encBytes);
+          let ok = config.selfTests[key] === 'pass';
+          if (!ok) {
+            progress(id, { phase: 'selftest', backend: 'webgpu' });
+            const tt = performance.now();
+            const r = await samSelfTest(s);
+            timings.samSelfTestMs = performance.now() - tt;
+            records[key] = r.ok ? 'pass' : 'fail';
+            ok = r.ok;
+            if (!r.ok) notes.push(`WebGPU gave wrong results for the selection model (${r.reason}), using WASM.`);
+          }
+          if (ok) {
+            encoder = s;
+            backend = 'webgpu';
+          } else await s.release();
+        } catch (e) {
+          notes.push(`WebGPU could not load the selection model (${classifyError(e).message}), using WASM.`);
+        }
+      }
+    }
+    encoder ??= await createSession('wasm', encBytes);
+    sam = { encoder, decoder, backend, notes, records };
+    return sam;
+  })();
+  try {
+    return await samLoading;
+  } finally {
+    samLoading = null;
+  }
+}
+
+async function samEncode(id: number, image: ImageBitmap, key: string): Promise<SamEncodeResult> {
+  const timings: Timings = {};
+  const s = await ensureSam(id, timings);
+  if (embedding?.key === key) {
+    image.close();
+    return { cached: true, backend: s.backend, timings, selfTestRecords: s.records, notes: s.notes };
+  }
+  progress(id, { phase: 'encode', backend: s.backend });
+  const { width: w, height: h } = image;
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(image, 0, 0);
+  image.close();
+  const hwc = rgbaToHWC(ctx.getImageData(0, 0, w, h).data);
+  const t = performance.now();
+  embedding = { key, data: await runEncoder(s.encoder, hwc, w, h) };
+  timings.encoderMs = performance.now() - t;
+  return { cached: false, backend: s.backend, timings, selfTestRecords: s.records, notes: s.notes };
+}
+
+async function samDecode(req: Extract<ToWorker, { type: 'sam-decode' }>): Promise<SamDecodeResult> {
+  if (!sam || !embedding || embedding.key !== req.key) throw new AppError('unknown', 'The photo was not analyzed yet.');
+  const { ort } = runtime!;
+  const f = req.frame;
+  const t0 = performance.now();
+  const feeds = {
+    image_embeddings: new ort.Tensor('float32', embedding.data, [1, 256, 64, 64]),
+    point_coords: new ort.Tensor('float32', req.coords, [1, req.count, 2]),
+    point_labels: new ort.Tensor('float32', req.labels, [1, req.count]),
+    mask_input: new ort.Tensor('float32', new Float32Array(SAM_LOWRES * SAM_LOWRES), [1, 1, SAM_LOWRES, SAM_LOWRES]),
+    has_mask_input: new ort.Tensor('float32', new Float32Array([0]), [1]),
+    orig_im_size: new ort.Tensor('float32', new Float32Array([f.h, f.w]), [2]),
+  };
+  const out = await sam.decoder.run(feeds);
+  const t1 = performance.now();
+  const iou = out.iou_predictions!.data as Float32Array;
+  const low = out.low_res_masks!.data as Float32Array;
+  const order = [0, 1, 2, 3].sort((a, b) => iou[b]! - iou[a]!).slice(0, 3);
+  const candidates = order.map((index) => ({
+    index,
+    iou: iou[index]!,
+    mask: lowResToMask(low, f, f.w, f.h, index * SAM_LOWRES * SAM_LOWRES),
+  }));
+  for (const v of Object.values(out)) (v as Tensor).dispose();
+  return { candidates, timings: { decoderMs: t1 - t0, maskMapMs: performance.now() - t1 } };
+}
+
 scope.onmessage = async (ev: MessageEvent<ToWorker>) => {
   const msg = ev.data;
   try {
     switch (msg.type) {
       case 'init':
-        config = { flavor: msg.flavor, pref: msg.pref, modelOverride: msg.modelOverride, selfTests: msg.selfTests ?? {} };
+        config = {
+          flavor: msg.flavor,
+          pref: msg.pref,
+          modelOverride: msg.modelOverride,
+          selfTests: msg.selfTests ?? {},
+          gpuFastModel: msg.gpuFastModel,
+        };
         post({ id: msg.id, kind: 'ok', result: { ok: true } });
         break;
       case 'cutout': {
@@ -258,6 +443,16 @@ scope.onmessage = async (ev: MessageEvent<ToWorker>) => {
       case 'probe':
         post({ id: msg.id, kind: 'ok', result: probe(msg.width, msg.height) });
         break;
+      case 'sam-encode': {
+        const r = await samEncode(msg.id, msg.image, msg.key);
+        post({ id: msg.id, kind: 'ok', result: r });
+        break;
+      }
+      case 'sam-decode': {
+        const r = await samDecode(msg);
+        post({ id: msg.id, kind: 'ok', result: r }, r.candidates.map((c) => c.mask.buffer));
+        break;
+      }
     }
   } catch (e) {
     post({ id: msg.id, kind: 'error', error: classifyError(e) });

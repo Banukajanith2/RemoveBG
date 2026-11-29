@@ -1,7 +1,7 @@
 // Loads model bytes through the Cache API so each model downloads once per device.
 // Every load (network or cache) is checked against the manifest size and SHA-256.
 
-import type { ModelSpec } from '../models/manifest';
+import type { ModelFile } from '../models/manifest';
 import { AppError } from './errors';
 
 export const MODEL_CACHE = 'removebg-models-v1';
@@ -12,7 +12,7 @@ export interface LoadProgress {
   cached: boolean;
 }
 
-export function modelRequestUrl(spec: ModelSpec): string {
+export function modelRequestUrl(spec: ModelFile): string {
   // The hash in the query makes a rebuilt model a new cache entry.
   const base = new URL(import.meta.env.BASE_URL + 'models/', self.location.origin);
   return new URL(`${spec.file}?v=${spec.sha256.slice(0, 16)}`, base).href;
@@ -33,7 +33,7 @@ async function openCache(): Promise<Cache | null> {
   }
 }
 
-export async function loadModelBytes(spec: ModelSpec, onProgress: (p: LoadProgress) => void): Promise<Uint8Array> {
+export async function loadModelBytes(spec: ModelFile, onProgress: (p: LoadProgress) => void): Promise<Uint8Array> {
   const url = modelRequestUrl(spec);
   const cache = await openCache();
 

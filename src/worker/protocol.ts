@@ -62,6 +62,17 @@ export type Request =
       modelOverride?: string | undefined;
       /** Remembered WebGPU self-test outcomes, so the test runs once per device and model. */
       selfTests?: Record<string, SelfTestOutcome>;
+      /** Use the faster fp16 cut-out model when running on WebGPU. */
+      gpuFastModel?: boolean;
+    }
+  | { type: 'sam-encode'; image: ImageBitmap; key: string }
+  | {
+      type: 'sam-decode';
+      key: string;
+      coords: Float32Array;
+      labels: Float32Array;
+      count: number;
+      frame: { srcW: number; srcH: number; w: number; h: number };
     }
   | { type: 'cutout'; image: ImageBitmap }
   | {
@@ -78,15 +89,39 @@ export type Request =
     }
   | { type: 'probe'; width: number; height: number };
 
+export interface SamEncodeResult {
+  cached: boolean;
+  backend: Backend;
+  timings: Timings;
+  /** New self-test outcomes to remember. */
+  selfTestRecords: Record<string, SelfTestOutcome>;
+  notes: string[];
+}
+
+export interface SamCandidate {
+  /** Work-resolution mask (frame.w x frame.h), 0 or 255. */
+  mask: Uint8Array;
+  iou: number;
+  index: number;
+}
+
+export interface SamDecodeResult {
+  candidates: SamCandidate[];
+  timings: Timings;
+}
+
 export interface ResultMap {
   init: { ok: true };
+  'sam-encode': SamEncodeResult;
+  'sam-decode': SamDecodeResult;
   cutout: CutoutResult;
   export: ExportResult;
   probe: ProbeResult;
 }
 
 export type Progress =
-  | { phase: 'download'; loaded: number; total: number; cached: boolean }
+  | { phase: 'download'; loaded: number; total: number; cached: boolean; what?: 'cutout' | 'selection' }
+  | { phase: 'encode'; backend: Backend }
   | { phase: 'init'; backend: Backend }
   | { phase: 'selftest'; backend: Backend }
   | { phase: 'infer' }
