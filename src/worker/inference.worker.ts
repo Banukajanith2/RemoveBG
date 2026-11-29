@@ -6,7 +6,9 @@ import { lowResToMask, SAM_LOWRES } from '../core/geometry/sam';
 import { rgbaToNCHW } from '../core/preprocess/normalize';
 import { minMaxNormalize, sigmoid, unitToUint8 } from '../core/mask/post';
 import { judgeSelfTest, selfTestImage, thumb16 } from '../core/selftest';
-import { canvasWorks, composeInto, probeMaxCanvas } from '../core/export/compose';
+import { exportPngStrips } from '../core/export/stripExport';
+import { refineMask } from '../core/mask/refine';
+import { resizeMask } from '../core/mask/upscale';
 import { loadModelBytes } from './loader';
 import { loadOrt, type LoadedOrt } from './ort';
 import { AppError, classifyError } from './errors';
@@ -18,7 +20,7 @@ import type {
   ExportResult,
   FromWorker,
   OrtFlavor,
-  ProbeResult,
+  RefineResult,
   Progress,
   SamDecodeResult,
   SamEncodeResult,
@@ -227,30 +229,31 @@ async function cutout(id: number, image: ImageBitmap): Promise<CutoutResult> {
 
 async function exportImage(id: number, req: Extract<ToWorker, { type: 'export' }>): Promise<ExportResult> {
   progress(id, { phase: 'export' });
-  const width = req.width ?? req.image.width;
-  const height = req.height ?? req.image.height;
-  if (!canvasWorks(width, height)) {
-    req.image.close();
-    throw new AppError('too-large', 'This image is larger than this browser can handle in one canvas.', {
-      maxSupported: probeMaxCanvas(width, height),
-    });
-  }
+  const { width, height } = req.image;
   const t0 = performance.now();
-  const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  composeInto(ctx, req.image, width, height, { data: req.mask, width: req.maskWidth, height: req.maskHeight }, req.mode, req.color);
-  req.image.close();
-  const t1 = performance.now();
-  const blob = await canvas.convertToBlob({ type: 'image/png' });
-  const t2 = performance.now();
-  canvas.width = 1;
-  canvas.height = 1;
-  return { blob, width, height, timings: { maskUpscaleMs: t1 - t0, encodeMs: t2 - t1 } };
+  try {
+    const blob = await exportPngStrips(req.image, { data: req.mask, width: req.maskWidth, height: req.maskHeight }, req.mode, req.color);
+    return { blob, width, height, timings: { exportMs: performance.now() - t0 } };
+  } catch (e) {
+    const err = classifyError(e);
+    if (err.kind === 'unknown') throw new AppError('too-large', `This photo (${width} x ${height}) could not be exported here: ${err.message}`);
+    throw e;
+  } finally {
+    req.image.close();
+  }
 }
 
-function probe(width: number, height: number): ProbeResult {
-  const fits = canvasWorks(width, height);
-  return { fits, maxSupported: fits ? { width, height } : probeMaxCanvas(width, height) };
+function refine(req: Extract<ToWorker, { type: 'refine' }>): RefineResult {
+  const t0 = performance.now();
+  const { width: w, height: h } = req.image;
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(req.image, 0, 0);
+  req.image.close();
+  const guide = ctx.getImageData(0, 0, w, h).data;
+  const m = resizeMask({ data: req.mask, width: req.maskWidth, height: req.maskHeight }, w, h);
+  const mask = refineMask(m.data, guide, w, h);
+  return { mask, width: w, height: h, timings: { refineMs: performance.now() - t0 } };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -446,9 +449,11 @@ scope.onmessage = async (ev: MessageEvent<ToWorker>) => {
         post({ id: msg.id, kind: 'ok', result: r });
         break;
       }
-      case 'probe':
-        post({ id: msg.id, kind: 'ok', result: probe(msg.width, msg.height) });
+      case 'refine': {
+        const r = refine(msg);
+        post({ id: msg.id, kind: 'ok', result: r }, [r.mask.buffer]);
         break;
+      }
       case 'sam-encode': {
         const r = await samEncode(msg.id, msg.image, msg.key);
         post({ id: msg.id, kind: 'ok', result: r });

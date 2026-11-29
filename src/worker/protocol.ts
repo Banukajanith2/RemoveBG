@@ -50,9 +50,11 @@ export interface ExportResult {
   timings: Timings;
 }
 
-export interface ProbeResult {
-  fits: boolean;
-  maxSupported: { width: number; height: number };
+export interface RefineResult {
+  mask: Uint8Array;
+  width: number;
+  height: number;
+  timings: Timings;
 }
 
 export type Request =
@@ -84,11 +86,15 @@ export type Request =
       maskHeight: number;
       mode: AlphaMode;
       color?: [number, number, number];
-      /** Output size. Defaults to the image size (the original). */
-      width?: number;
-      height?: number;
     }
-  | { type: 'probe'; width: number; height: number };
+  | {
+      /** Edge refinement: image already resized to the working size, mask at any size. */
+      type: 'refine';
+      image: ImageBitmap;
+      mask: Uint8Array;
+      maskWidth: number;
+      maskHeight: number;
+    };
 
 export interface SamEncodeResult {
   cached: boolean;
@@ -117,7 +123,7 @@ export interface ResultMap {
   'sam-decode': SamDecodeResult;
   cutout: CutoutResult;
   export: ExportResult;
-  probe: ProbeResult;
+  refine: RefineResult;
 }
 
 export type Progress =
