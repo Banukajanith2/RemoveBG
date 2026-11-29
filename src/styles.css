@@ -1260,41 +1260,53 @@ main {
   }
 }
 
+.hero-stickers {
+  display: none;
+}
+
 @media (max-width: 700px) {
-  /* Phones: no curves, only the two sticker cards, small, between the logo and the headline. */
-  .deco-corner {
+  /* Phones: no curves and no floating layer. The stickers sit in the hero, above the
+     headline, so the whole group is centered together below the navbar. */
+  .deco-corner,
+  .hero-deco .deco-card {
     display: none;
   }
-  .deco-card {
+  .hero-stickers {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: min(78%, 320px);
+    margin-bottom: 4px;
+  }
+  .hero-stickers .deco-card {
     display: block;
+    position: relative;
+    left: auto;
+    right: auto;
+    top: auto;
     width: 92px;
     padding: 6px;
     border-radius: 16px;
   }
-  .deco-card-left {
-    left: 12vw;
-    top: 84px;
-  }
-  .deco-card-right {
-    right: 12vw;
-    top: 100px;
+  .hero-stickers .deco-card-right {
     padding: 0;
+    margin-top: 22px;
   }
-  .deco-chip {
+  .hero-stickers .deco-chip {
     right: -8px;
     bottom: 8px;
     font-size: 0.6rem;
     padding: 2px 7px;
   }
-  .deco-brush {
+  .hero-stickers .deco-brush {
     width: 20px;
     height: 20px;
     top: -7px;
   }
 }
 
-@media (max-width: 700px) and (max-height: 760px) {
-  .deco-card {
+@media (max-width: 700px) and (max-height: 700px) {
+  .hero-stickers {
     display: none;
   }
 }

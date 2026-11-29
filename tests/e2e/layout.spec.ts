@@ -32,9 +32,9 @@ for (const vp of [{ width: 357, height: 771 }, { width: 390, height: 844 }, { wi
     await page.goto('/');
     const h1 = (await page.locator('h1').boundingBox())!;
     const header = (await page.locator('header').boundingBox())!;
-    for (const sel of ['.deco-card-left', '.deco-card-right']) {
+    for (const sel of ['.hero-stickers .deco-card-left', '.hero-stickers .deco-card-right']) {
       const b = (await page.locator(sel).boundingBox())!;
-      expect(b.y).toBeGreaterThan(header.y + header.height - 4);
+      expect(b.y).toBeGreaterThan(header.y + header.height + 40); // clear space under the navbar
       expect(b.y + b.height).toBeLessThan(h1.y);
     }
   });

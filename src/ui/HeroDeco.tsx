@@ -3,6 +3,8 @@
 // cards showing a cut-out and a before/after. Inline SVG and CSS only, no requests.
 // Purely decorative: hidden from assistive technology and ignores the pointer.
 
+import { useId } from 'react';
+
 function Ants({ d }: { d: string }) {
   return (
     <svg className="deco-ants" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -16,17 +18,20 @@ function Ants({ d }: { d: string }) {
 const PERSON =
   'M50 14c9.4 0 17 7.8 17 17.6 0 7-3.9 13.1-9.5 16 15.4 3.2 26.5 13.9 28.8 30.4L87 100H13l.7-22c2.3-16.5 13.4-27.2 28.8-30.4-5.6-2.9-9.5-9-9.5-16C33 21.8 40.6 14 50 14z';
 
+// Gradient ids come from useId: the cards render twice (desktop layer and phone row), and a
+// duplicate id inside a hidden copy would break the gradient in the visible one.
 function CutoutCard() {
+  const skin = useId();
   return (
     <div className="deco-card deco-card-left">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <defs>
-          <linearGradient id="deco-skin" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={skin} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="#c9b6ff" />
             <stop offset="1" stopColor="#7d5cf0" />
           </linearGradient>
         </defs>
-        <path d={PERSON} fill="url(#deco-skin)" />
+        <path d={PERSON} fill={`url(#${skin})`} />
         <path d={PERSON} className="card-ants-dark" />
         <path d={PERSON} className="card-ants-light" />
       </svg>
@@ -37,20 +42,22 @@ function CutoutCard() {
 }
 
 function BeforeAfterCard() {
+  const sky = useId();
+  const half = useId();
   return (
     <div className="deco-card deco-card-right">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <defs>
-          <linearGradient id="deco-sky" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={sky} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="#ffb38a" />
             <stop offset="1" stopColor="#ff7eb6" />
           </linearGradient>
-          <clipPath id="deco-left-half">
+          <clipPath id={half}>
             <rect x="0" y="0" width="52" height="100" />
           </clipPath>
         </defs>
-        <g clipPath="url(#deco-left-half)">
-          <rect width="100" height="100" fill="url(#deco-sky)" />
+        <g clipPath={`url(#${half})`}>
+          <rect width="100" height="100" fill={`url(#${sky})`} />
           <circle cx="30" cy="34" r="11" fill="#fff3c4" opacity="0.9" />
           <path d="M0 78 L22 56 L38 70 L56 50 L80 72 L100 60 L100 100 L0 100 Z" fill="#5b3fa8" opacity="0.85" />
         </g>
@@ -73,6 +80,16 @@ export function HeroDeco() {
         <div className="deco-checker" />
         <Ants d="M100 0 A100 100 0 0 1 0 100" />
       </div>
+      <CutoutCard />
+      <BeforeAfterCard />
+    </div>
+  );
+}
+
+/** Phone layout: the two stickers in the hero, above the headline, so they move with it. */
+export function StickerRow() {
+  return (
+    <div className="hero-stickers" aria-hidden="true">
       <CutoutCard />
       <BeforeAfterCard />
     </div>

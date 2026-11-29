@@ -25,7 +25,7 @@ import type { AlphaMode, Mask } from './core/mask/upscale';
 import type { Pt } from './core/geometry/view';
 import { BeforeAfter } from './ui/BeforeAfter';
 import { PageDrop, Pickers } from './ui/Pickers';
-import { HeroDeco } from './ui/HeroDeco';
+import { HeroDeco, StickerRow } from './ui/HeroDeco';
 import { CutoutSettings, ModeTabs, PerfReadout, SidebarInfo, type Mode, type ModelChoice } from './ui/Panels';
 import { RegionEditor, type Tool } from './ui/RegionEditor';
 import { RegionPanel, type Candidate } from './ui/RegionPanel';
@@ -514,6 +514,7 @@ export function App() {
       <main className={image ? 'main-work' : 'main-home'}>
         {!image ? (
           <section className="hero">
+            <StickerRow />
             <h1>
               Backgrounds out.
               <br />
