@@ -1,4 +1,4 @@
-import { DEFAULT_CUTOUT_MODEL, MODELS, SOURCES } from '../models/manifest';
+import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, MODELS, SAM_DECODER, SAM_ENCODER, SOURCES } from '../models/manifest';
 import { REPO_URL, SiteFooter, SiteHeader } from '../ui/Chrome';
 
 const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
@@ -15,7 +15,7 @@ const COMPARE: [string, string, string][] = [
 ];
 
 export function AboutPage() {
-  const shipped = new Set(Object.values(DEFAULT_CUTOUT_MODEL));
+  const shipped = new Set([...Object.values(DEFAULT_CUTOUT_MODEL), GPU_FAST_MODEL]);
   return (
     <div className="app">
       <SiteHeader current="about" />
@@ -43,8 +43,8 @@ export function AboutPage() {
               in memory.
             </li>
             <li>
-              <strong>The model runs on your device.</strong> On first use the model (about 47 MB) is downloaded once from
-              this site and cached. It runs with WebGPU when your graphics chip passes a quick correctness check, otherwise on
+              <strong>The model runs on your device.</strong> On first use the model (about 47 MB, or 45 MB more for
+              region selection) is downloaded once from this site and cached. It runs with WebGPU when your graphics chip passes a quick correctness check, otherwise on
               the CPU with WebAssembly.
             </li>
             <li>
@@ -125,6 +125,24 @@ export function AboutPage() {
                     </tr>
                   );
                 })}
+                {[SAM_ENCODER, SAM_DECODER].map((m) => (
+                  <tr key={m.id}>
+                    <th scope="row">
+                      {m.label}
+                      <div className="muted small">
+                        For Select regions. {m.changes} Published by {m.publisher}.
+                      </div>
+                    </th>
+                    <td>{m.license}</td>
+                    <td>{mb(m.bytes)}</td>
+                    <td className="small">
+                      <a href={m.upstream} rel="noreferrer noopener" target="_blank">
+                        {strip(m.upstream)}
+                      </a>
+                      <div className="muted">file from {strip(m.url).split('/resolve/')[0]}</div>
+                    </td>
+                  </tr>
+                ))}
                 <tr>
                   <th scope="row">onnxruntime-web 1.31.1 (inference engine)</th>
                   <td>MIT</td>
