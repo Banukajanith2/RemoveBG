@@ -127,7 +127,7 @@ export interface ResultMap {
 }
 
 export type Progress =
-  | { phase: 'download'; loaded: number; total: number; cached: boolean; what?: 'cutout' | 'selection' }
+  | { phase: 'download'; loaded: number; total: number; cached: boolean; what?: 'cutout' | 'selection' | 'engine' }
   | { phase: 'encode'; backend: Backend }
   | { phase: 'init'; backend: Backend; modelId: string }
   | { phase: 'selftest'; backend: Backend; modelId: string }

@@ -35,7 +35,7 @@ import type { BackendInfo, BackendPref, Progress, SelfTestOutcome, Timings, Work
 export type Status =
   | { kind: 'idle' }
   | { kind: 'loaded' }
-  | { kind: 'downloading'; loaded: number; total: number; what: 'cutout' | 'selection' }
+  | { kind: 'downloading'; loaded: number; total: number; what: 'cutout' | 'selection' | 'engine' }
   | { kind: 'preparing'; label: string }
   /** One continuous, time-estimated step: starting the model, the first-time GPU check, the run. */
   | { kind: 'running'; label: string; started: number; expected: number; key: string; checked?: boolean }
@@ -719,7 +719,7 @@ function BusyOverlay({ status }: { status: Status }) {
   let foot: string | null = null;
   if (status.kind === 'downloading') {
     pct = status.total ? Math.floor((status.loaded / status.total) * 100) : 0;
-    const what = status.what === 'selection' ? 'the selection model' : 'the model';
+    const what = status.what === 'selection' ? 'the selection model' : status.what === 'engine' ? 'the AI engine' : 'the model';
     label = `Downloading ${what}, ${(status.loaded / 1e6).toFixed(1)} of ${(status.total / 1e6).toFixed(1)} MB`;
     foot = 'Downloaded once, then cached on your device.';
   } else if (status.kind === 'preparing') label = status.label;

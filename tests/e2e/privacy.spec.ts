@@ -25,7 +25,11 @@ test('no request carries image data, and nothing is fetched once the model is ca
     expect(r.postDataBuffer(), r.url()).toBeNull();
     expect(r.url().length, r.url()).toBeLessThan(300);
   }
-  expect(seen.filter((r) => r.url().includes('/models/')).length).toBe(1);
+  // The model arrives in 8 MB parts (46.5 MB -> 6 parts), each requested exactly once.
+  const parts = seen.filter((r) => r.url().includes('/models/')).map((r) => new URL(r.url()).pathname);
+  expect(parts).toEqual(Array.from({ length: 6 }, (_, i) => `/models/isnet-general-use.w8.onnx.p00${i}`));
+  const engine = seen.filter((r) => r.url().includes('/ort/')).map((r) => new URL(r.url()).pathname);
+  expect(engine).toEqual(['/ort/1.31.1/ort-wasm-simd-threaded.wasm.p000', '/ort/1.31.1/ort-wasm-simd-threaded.wasm.p001']);
 
   // Same page: process another photo and export. Nothing may touch the network.
   const before = seen.length;
@@ -39,7 +43,7 @@ test('no request carries image data, and nothing is fetched once the model is ca
   await page.reload();
   await uploadAndCut(page, PHOTO);
   const after = seen.slice(beforeReload).map((r) => r.url());
-  expect(after.filter((u) => u.includes('/models/'))).toEqual([]);
+  expect(after.filter((u) => u.includes('/models/') || u.includes('/ort/'))).toEqual([]);
 });
 
 test('the selection model is downloaded once and nothing leaves the device', async ({ page, context, baseURL }) => {
@@ -59,8 +63,8 @@ test('the selection model is downloaded once and nothing leaves the device', asy
     expect(new URL(r.url()).origin, r.url()).toBe(origin);
     expect(r.postDataBuffer(), r.url()).toBeNull();
   }
-  const models = seen.filter((r) => r.url().includes('/models/')).map((r) => new URL(r.url()).pathname);
-  expect(models.sort()).toEqual(['/models/mobile_sam_image_encoder.onnx', '/models/sam_mask_decoder_multi.onnx']);
+  const files = new Set(seen.filter((r) => r.url().includes('/models/')).map((r) => new URL(r.url()).pathname.replace(/\.p\d{3}$/, '')));
+  expect([...files].sort()).toEqual(['/models/mobile_sam_image_encoder.onnx', '/models/sam_mask_decoder_multi.onnx']);
   const before = seen.length;
   await page.reload();
   await open();

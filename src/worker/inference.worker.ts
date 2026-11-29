@@ -121,7 +121,7 @@ async function ensureSession(id: number, timings: Timings): Promise<Active> {
   if (loading) return loading;
   loading = (async (): Promise<Active> => {
     const t0 = performance.now();
-    runtime ??= await loadOrt(config.flavor);
+    runtime ??= await loadOrt(config.flavor, (p) => progress(id, { phase: 'download', what: 'engine', ...p }));
     timings.ortLoadMs = performance.now() - t0;
 
     const notes: string[] = [];
@@ -323,7 +323,7 @@ async function ensureSam(id: number, timings: Timings): Promise<Sam> {
   if (sam) return sam;
   if (samLoading) return samLoading;
   samLoading = (async (): Promise<Sam> => {
-    runtime ??= await loadOrt(config.flavor);
+    runtime ??= await loadOrt(config.flavor, (p) => progress(id, { phase: 'download', what: 'engine', ...p }));
     const t0 = performance.now();
     // One progress bar for both files.
     const total = SAM_ENCODER.bytes + SAM_DECODER.bytes;

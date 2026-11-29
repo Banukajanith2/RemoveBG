@@ -13,6 +13,38 @@ export interface ModelFile {
 }
 
 /**
+ * Large files are served in parts of this size (<file>.p000, .p001, ...). Static hosts
+ * discourage single files over 10 MB, and parts also give smoother progress. The loader
+ * joins them and checks the SHA-256 of the whole file.
+ */
+export const PART_BYTES = 8 * 1024 * 1024;
+
+export function partCount(bytes: number): number {
+  return Math.max(1, Math.ceil(bytes / PART_BYTES));
+}
+
+export function partName(file: string, index: number): string {
+  return `${file}.p${String(index).padStart(3, '0')}`;
+}
+
+/** onnxruntime-web version whose wasm binaries we serve (must match package.json). */
+export const ORT_VERSION = '1.31.1';
+
+/** The two runtime binaries: WASM-only build, and the WebGPU build (which also runs WASM). */
+export const RUNTIME_WASM: Record<'wasm' | 'webgpu', ModelFile> = {
+  wasm: {
+    file: 'ort-wasm-simd-threaded.wasm',
+    bytes: 14848852,
+    sha256: '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d',
+  },
+  webgpu: {
+    file: 'ort-wasm-simd-threaded.asyncify.wasm',
+    bytes: 28747738,
+    sha256: 'ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec',
+  },
+};
+
+/**
  * A file downloaded by scripts/fetch-models.mjs. Sources for local builds go to
  * models-cache/sources (never served). Files with `serve: true` go to models-cache/ and are
  * served as they are.

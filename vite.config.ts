@@ -1,11 +1,24 @@
 /// <reference types="vitest/config" />
 import { defineConfig, type Plugin, type Connect } from 'vite';
+import type { ServerResponse } from 'node:http';
 import react from '@vitejs/plugin-react';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, HQ_MODEL, MODELS, SAM_DECODER, SAM_ENCODER } from './src/models/manifest.ts';
+import {
+  DEFAULT_CUTOUT_MODEL,
+  GPU_FAST_MODEL,
+  HQ_MODEL,
+  MODELS,
+  ORT_VERSION,
+  PART_BYTES,
+  RUNTIME_WASM,
+  SAM_DECODER,
+  SAM_ENCODER,
+  partCount,
+  partName,
+} from './src/models/manifest.ts';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const MODELS_CACHE = join(ROOT, 'models-cache');
@@ -39,27 +52,57 @@ const SHIPPED = new Set([
   SAM_DECODER.file,
 ]);
 
+const ORT_DIST = join(ROOT, 'node_modules', 'onnxruntime-web', 'dist');
+const RUNTIME_FILES = new Set(Object.values(RUNTIME_WASM).map((r) => r.file));
+
+/** Writes a file as numbered parts of PART_BYTES into `destDir`. */
+function writeParts(src: string, destDir: string, file: string) {
+  mkdirSync(destDir, { recursive: true });
+  const data = readFileSync(src);
+  for (let i = 0; i < partCount(data.length); i++) {
+    writeFileSync(join(destDir, partName(file, i)), data.subarray(i * PART_BYTES, (i + 1) * PART_BYTES));
+  }
+}
+
+/** Serves one part of a file, read straight from disk with a byte range. */
+function servePart(res: ServerResponse, path: string, index: number) {
+  const size = statSync(path).size;
+  const start = index * PART_BYTES;
+  if (start >= size) {
+    res.statusCode = 404;
+    res.end();
+    return;
+  }
+  const end = Math.min(size, start + PART_BYTES) - 1;
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Length', String(end - start + 1));
+  for (const [k, v] of Object.entries(ISOLATION)) res.setHeader(k, v);
+  createReadStream(path, { start, end }).pipe(res);
+}
+
 /**
- * Serves /models/<file> from models-cache in dev (any manifest file, so variants can be
- * compared with ?model=<id>), and copies the shipped files into dist/models on build.
- * Nothing is ever downloaded here.
+ * Dev: serves /models/<file>.pNNN from models-cache (any manifest file, so variants can be
+ * compared with ?model=<id>) and /ort/<version>/<file>.pNNN from node_modules.
+ * Build: writes the shipped models and both runtime binaries into dist as parts, and drops
+ * the whole wasm files Vite would otherwise emit. Nothing is ever downloaded here.
  */
 function localModels(): Plugin {
   const known = new Set([...MODELS.map((m) => m.file), SAM_ENCODER.file, SAM_DECODER.file]);
-  const handler: Connect.NextHandleFunction = (req, res, next) => {
-    const name = decodeURIComponent((req.url ?? '').split('?')[0]!.replace(/^\//, ''));
-    if (!known.has(name)) return next();
-    const path = join(MODELS_CACHE, name);
-    if (!existsSync(path)) {
-      res.statusCode = 404;
-      res.end(`Model ${name} is not in models-cache. Run: npm run models && npm run models:build`);
-      return;
-    }
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Length', String(statSync(path).size));
-    for (const [k, v] of Object.entries(ISOLATION)) res.setHeader(k, v);
-    createReadStream(path).pipe(res);
-  };
+  const PART = /^(.+)\.p(\d{3})$/;
+  const handler =
+    (dir: string, files: Set<string>): Connect.NextHandleFunction =>
+    (req, res, next) => {
+      const name = decodeURIComponent((req.url ?? '').split('?')[0]!.replace(/^\//, ''));
+      const m = PART.exec(name);
+      if (!m || !files.has(m[1]!)) return next();
+      const path = join(dir, m[1]!);
+      if (!existsSync(path)) {
+        res.statusCode = 404;
+        res.end(`${m[1]} is missing. Run: npm run models && npm run models:build`);
+        return;
+      }
+      servePart(res, path, Number(m[2]));
+    };
   let outDir = 'dist';
   return {
     name: 'local-models',
@@ -67,19 +110,28 @@ function localModels(): Plugin {
       outDir = c.build.outDir;
     },
     configureServer(server) {
-      server.middlewares.use('/models', handler);
+      server.middlewares.use('/models', handler(MODELS_CACHE, known));
+      server.middlewares.use(`/ort/${ORT_VERSION}`, handler(ORT_DIST, RUNTIME_FILES));
+    },
+    generateBundle(_, bundle) {
+      for (const name of Object.keys(bundle)) if (name.endsWith('.wasm')) delete bundle[name];
     },
     closeBundle() {
-      const dest = join(ROOT, outDir, 'models');
-      mkdirSync(dest, { recursive: true });
+      const dist = join(ROOT, outDir);
       for (const file of SHIPPED) {
         const src = join(MODELS_CACHE, file);
         if (!existsSync(src)) {
           this.warn(`models-cache/${file} is missing, dist will not include it`);
           continue;
         }
-        copyFileSync(src, join(dest, file));
+        writeParts(src, join(dist, 'models'), file);
       }
+      for (const file of RUNTIME_FILES) writeParts(join(ORT_DIST, file), join(dist, 'ort', ORT_VERSION), file);
+      // Guard: no file in dist may exceed 10 MB (static hosts discourage bigger files).
+      const walk = (dir: string): string[] =>
+        readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
+      const big = walk(dist).filter((f) => statSync(f).size > 10 * 1024 * 1024);
+      if (big.length) throw new Error(`Files over 10 MB in dist: ${big.join(', ')}`);
     },
   };
 }
@@ -106,7 +158,7 @@ function serviceWorker(): Plugin {
           const p = join(dir, name);
           const r = rel ? `${rel}/${name}` : name;
           if (statSync(p).isDirectory()) {
-            if (r !== 'models') walk(p, r);
+            if (r !== 'models' && r !== 'ort') walk(p, r);
           } else if (!/\.(wasm|map)$/.test(name) && name !== 'sw.js' && name !== '_headers') files.push(r);
         }
       };

@@ -2,9 +2,9 @@
 // which fills in VERSION and SHELL. Same-origin only; nothing is ever sent anywhere.
 //
 // - The app shell (HTML, JS, CSS) is cached at install: small, a few hundred KB.
-// - Everything else from this origin (the onnxruntime wasm) is cached the first time it is
-//   used, so a device only stores the runtime it actually needs.
-// - Models are not handled here: the app keeps them in its own verified cache.
+// - Other same-origin files are cached the first time they are used.
+// - Models and the runtime wasm are not handled here: the app downloads them in parts,
+//   checks them, and keeps them in its own cache, so a device only stores what it uses.
 
 const VERSION = '__VERSION__';
 const SHELL = __SHELL__;
@@ -41,7 +41,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.includes('/models/')) return;
+  // Models and the runtime binary are cached and checked by the app itself.
+  if (url.pathname.includes('/models/') || url.pathname.includes('/ort/')) return;
 
   if (req.mode === 'navigate') {
     // Network first so updates show up, the cached page when offline.
