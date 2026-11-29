@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, getModel } from './models/manifest';
+import { DEFAULT_CUTOUT_MODEL, GPU_FAST_MODEL, HQ_MODEL, SAM_ENCODER, getModel } from './models/manifest';
 import { InferenceClient, WorkerFailure, chooseFlavor } from './state/client';
 import { baseName, decodeFile, fullCopy, hexToRgb, modelInputCopy, type SourceImage } from './state/image';
 import {
@@ -18,6 +18,7 @@ import {
   type Region,
 } from './state/edits';
 import { imageToSam, samFrame } from './core/geometry/sam';
+import { estimatedPercent, expectedMs, recordMs, stepKey } from './state/estimates';
 import { buildPrompts, eraseStrokes, type Stroke } from './core/strokes/strokes';
 import { fragmentation, looksFragmented } from './core/mask/ops';
 import type { AlphaMode, Mask } from './core/mask/upscale';
@@ -35,7 +36,8 @@ export type Status =
   | { kind: 'loaded' }
   | { kind: 'downloading'; loaded: number; total: number; what: 'cutout' | 'selection' }
   | { kind: 'preparing'; label: string }
-  | { kind: 'running' }
+  /** One continuous, time-estimated step: starting the model, the first-time GPU check, the run. */
+  | { kind: 'running'; label: string; started: number; expected: number; key: string; checked?: boolean }
   | { kind: 'ready' }
   | { kind: 'selecting' }
   | { kind: 'exporting' }
@@ -86,7 +88,8 @@ function initialPref(): BackendPref {
 }
 
 function initialModel(): ModelChoice {
-  return readStore(MODEL_KEY) === 'fast-gpu' ? 'fast-gpu' : 'fast';
+  const v = readStore(MODEL_KEY);
+  return v === 'fast-gpu' || v === 'hq' ? v : 'fast';
 }
 
 function explain(e: unknown): Extract<Status, { kind: 'error' }> {
@@ -181,8 +184,7 @@ export function App() {
     if (!clientRef.current) {
       const c = new InferenceClient();
       const selfTests = loadSelfTests();
-      const gpuFastModel = model === 'fast-gpu';
-      const webgpuModel = MODEL_OVERRIDE ?? (gpuFastModel ? GPU_FAST_MODEL : DEFAULT_CUTOUT_MODEL.webgpu);
+      const webgpuModel = MODEL_OVERRIDE ?? (model === 'hq' ? HQ_MODEL : model === 'fast-gpu' ? GPU_FAST_MODEL : DEFAULT_CUTOUT_MODEL.webgpu);
       const knownFail = Object.entries(selfTests).some(([k, v]) => k.startsWith(webgpuModel + '|') && v === 'fail');
       await c.call({
         type: 'init',
@@ -190,7 +192,7 @@ export function App() {
         pref,
         modelOverride: MODEL_OVERRIDE,
         selfTests,
-        gpuFastModel,
+        cutoutChoice: model,
       });
       clientRef.current = c;
     }
@@ -208,13 +210,43 @@ export function App() {
     setInfo(null);
   };
 
+  /** Remembers how long the whole timed step took (without the one-time check) for next time. */
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const recordTotal = (t: Timings) => {
+    const s = statusRef.current;
+    if (s.kind !== 'running' || !s.key || s.checked || t.selfTestMs || t.samSelfTestMs) return;
+    recordMs(s.key, performance.now() - s.started);
+  };
+
   const onProgress = (p: Progress) => {
     if (p.phase === 'download') {
       if (!p.cached) setStatus({ kind: 'downloading', loaded: p.loaded, total: p.total, what: p.what ?? 'cutout' });
-    } else if (p.phase === 'init') setStatus({ kind: 'preparing', label: `Starting ${p.backend === 'webgpu' ? 'WebGPU' : 'WASM'}` });
-    else if (p.phase === 'selftest') setStatus({ kind: 'preparing', label: 'Checking WebGPU results' });
-    else if (p.phase === 'encode') setStatus({ kind: 'preparing', label: 'Analyzing the photo for selection (once per photo)' });
-    else if (p.phase === 'infer') setStatus({ kind: 'running' });
+    } else if (p.phase === 'init') {
+      const key = stepKey(p.modelId, p.backend, 'total');
+      setStatus({ kind: 'running', label: 'Starting the model', started: performance.now(), expected: expectedMs(key), key });
+    } else if (p.phase === 'selftest') {
+      // The one-time GPU check adds its own expected time to the same progress bar.
+      const extra = expectedMs(stepKey(p.modelId, p.backend, 'selftest'));
+      setStatus((s) =>
+        s.kind === 'running'
+          ? { ...s, label: 'Checking that WebGPU gives correct results (first time only)', expected: s.expected + extra, checked: true }
+          : { kind: 'running', label: 'Checking WebGPU (first time only)', started: performance.now(), expected: extra, key: '' },
+      );
+    } else if (p.phase === 'encode' || p.phase === 'infer') {
+      const modelId = p.phase === 'encode' ? SAM_ENCODER.id : p.modelId;
+      const label =
+        p.phase === 'encode'
+          ? 'Analyzing the photo for selection (once per photo)'
+          : modelId === HQ_MODEL
+            ? 'Removing the background in high quality'
+            : 'Removing the background';
+      setStatus((s) =>
+        s.kind === 'running'
+          ? { ...s, label }
+          : { kind: 'running', label, started: performance.now(), expected: expectedMs(stepKey(modelId, p.backend)), key: '' },
+      );
+    }
     else if (p.phase === 'export') setStatus({ kind: 'exporting' });
   };
 
@@ -231,7 +263,7 @@ export function App() {
     try {
       const client = await getClient();
       setStatus({ kind: 'preparing', label: 'Loading the model' });
-      const spec = getModel(MODEL_OVERRIDE ?? DEFAULT_CUTOUT_MODEL.wasm);
+      const spec = getModel(MODEL_OVERRIDE ?? DEFAULT_CUTOUT_MODEL.wasm); // all cut-out models take 1024x1024
       const small = await modelInputCopy(img.bitmap, spec.input.width, spec.input.height);
       const r = await client.call({ type: 'cutout', image: small }, [small], onProgress);
       if (id !== runId.current) return; // a newer photo replaced this one
@@ -239,6 +271,9 @@ export function App() {
       setHist((h) => (h.present.useCutout ? h : commit(h, { ...h.present, useCutout: true })));
       setInfo(r.info);
       saveSelfTests(r.info.selfTestRecords);
+      recordMs(stepKey(r.info.modelId, r.info.backend), r.timings.inferMs);
+      recordMs(stepKey(r.info.modelId, r.info.backend, 'selftest'), r.timings.selfTestMs);
+      recordTotal(r.timings);
       setTimings((t) => ({ ...t, ...r.timings, totalMs: performance.now() - t0 }));
       setStatus({ kind: 'ready' });
       setRuns((n) => n + 1);
@@ -295,7 +330,7 @@ export function App() {
   const onPref = (p: BackendPref) => {
     setPref(p);
     writeStore(PREF_KEY, p);
-    if (p === 'wasm' && model === 'fast-gpu') {
+    if (p === 'wasm' && model !== 'fast') {
       setModel('fast');
       writeStore(MODEL_KEY, 'fast');
     }
@@ -319,6 +354,9 @@ export function App() {
       const small = await createImageBitmap(image.bitmap, { resizeWidth: frame.w, resizeHeight: frame.h, resizeQuality: 'high' });
       const r = await client.call({ type: 'sam-encode', image: small, key: samKey }, [small], onProgress);
       saveSelfTests(r.selfTestRecords);
+      recordMs(stepKey(SAM_ENCODER.id, r.backend), r.timings.encoderMs);
+      recordMs(stepKey(SAM_ENCODER.id, 'webgpu', 'selftest'), r.timings.samSelfTestMs);
+      recordTotal(r.timings);
       setSamNotes(r.notes);
       setTimings((t) => ({ ...t, ...r.timings }));
       encodedKey.current = samKey;
@@ -609,28 +647,49 @@ export function App() {
 }
 
 function BusyOverlay({ status }: { status: Status }) {
+  const timed = status.kind === 'running';
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    if (!timed) return;
+    const id = setInterval(() => setNow(performance.now()), 150);
+    return () => clearInterval(id);
+  }, [timed, status]);
+
   let label = 'Working';
   let pct: number | null = null;
+  let foot: string | null = null;
   if (status.kind === 'downloading') {
-    pct = status.total ? Math.round((status.loaded / status.total) * 100) : 0;
+    pct = status.total ? Math.floor((status.loaded / status.total) * 100) : 0;
     const what = status.what === 'selection' ? 'the selection model' : 'the model';
     label = `Downloading ${what}, ${(status.loaded / 1e6).toFixed(1)} of ${(status.total / 1e6).toFixed(1)} MB`;
+    foot = 'Downloaded once, then cached on your device.';
   } else if (status.kind === 'preparing') label = status.label;
-  else if (status.kind === 'running') label = 'Removing the background';
+  else if (status.kind === 'running') label = status.label;
   else if (status.kind === 'exporting') label = 'Preparing your full-size download';
+  if (timed) {
+    const s = status as { started: number; expected: number };
+    const elapsed = now - s.started;
+    pct = estimatedPercent(elapsed, s.expected);
+    const left = Math.ceil((s.expected - elapsed) / 1000);
+    foot = left > 0 ? `Estimated, about ${left} s left` : 'Estimated, almost done';
+  }
   return (
-    <div className="busy" role="status" aria-live="polite">
+    <div className="busy" role="status" aria-live="polite" data-testid="busy">
       <div className="busy-box">
-        <div className="spinner" aria-hidden="true" />
+        {pct !== null ? (
+          <div className="pct" data-testid="busy-percent">
+            {pct}%
+          </div>
+        ) : (
+          <div className="spinner" aria-hidden="true" />
+        )}
         <p>{label}...</p>
         {pct !== null && (
-          <>
-            <progress max={100} value={pct} aria-label="Model download progress">
-              {pct}%
-            </progress>
-            <p className="small">Downloaded once, then cached on your device.</p>
-          </>
+          <progress max={100} value={pct} aria-label={`${label}, ${pct}%`}>
+            {pct}%
+          </progress>
         )}
+        {foot && <p className="small muted">{foot}</p>}
       </div>
     </div>
   );
