@@ -86,14 +86,28 @@ function saveSelfTests(records: Record<string, SelfTestOutcome>) {
   if (Object.keys(records).length) writeStore(SELFTEST_KEY, JSON.stringify({ ...loadSelfTests(), ...records }));
 }
 
+/** Phones get no backend choice: Auto picks the GPU when it works, else the CPU. */
+const IS_PHONE = typeof matchMedia !== 'undefined' && matchMedia('(max-width: 700px)').matches;
+
 function initialPref(): BackendPref {
-  const q = params.get('backend') ?? readStore(PREF_KEY);
+  const q = params.get('backend') ?? (IS_PHONE ? 'auto' : readStore(PREF_KEY));
   return q === 'auto' || q === 'wasm' || q === 'webgpu' ? q : 'auto';
 }
 
 function initialModel(): ModelChoice {
   const v = readStore(MODEL_KEY);
   return v === 'fast-gpu' || v === 'hq' ? v : 'fast';
+}
+
+/** True when the browser offers a WebGPU adapter (checked once). */
+async function hasWebGpu(): Promise<boolean> {
+  const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown | null> } }).gpu;
+  if (!gpu) return false;
+  try {
+    return (await gpu.requestAdapter()) !== null;
+  } catch {
+    return false;
+  }
 }
 
 function explain(e: unknown): Extract<Status, { kind: 'error' }> {
@@ -161,6 +175,7 @@ export function App() {
   const [refined, setRefined] = useState<{ source: Mask; result: Mask } | null>(null);
   const [runs, setRuns] = useState(0);
   const [mode, setMode] = useState<Mode>('cutout');
+  const [gpu, setGpu] = useState<boolean | null>(null);
   // Region selection
   const [samPhase, setSamPhase] = useState<'idle' | 'loading' | 'ready'>('idle');
   const [samNotes, setSamNotes] = useState<string[]>([]);
@@ -205,6 +220,14 @@ export function App() {
   }, [pref, model]);
 
   useEffect(() => () => clientRef.current?.terminate(), []);
+
+  // Without WebGPU the GPU-only models cannot run: fall back to Fast and grey them out.
+  useEffect(() => {
+    void hasWebGpu().then((ok) => {
+      setGpu(ok);
+      if (!ok) setModel((m) => (m === 'fast' ? m : 'fast'));
+    });
+  }, []);
 
   /** A new worker loses the cached embedding, so selection needs a fresh analysis. */
   const dropClient = () => {
@@ -624,7 +647,7 @@ export function App() {
               <aside className="settings" aria-label="Settings">
                 <ModeTabs mode={mode} onMode={onMode} disabled={busy} />
                 {mode === 'cutout' ? (
-                  <CutoutSettings pref={pref} onPref={onPref} model={model} onModel={onModel} disabled={busy} />
+                  <CutoutSettings pref={pref} onPref={onPref} model={model} onModel={onModel} disabled={busy} gpu={gpu} showBackend={!IS_PHONE} />
                 ) : (
                   <RegionPanel
                     image={image}

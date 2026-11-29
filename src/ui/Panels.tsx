@@ -79,18 +79,29 @@ export function CutoutSettings({
   model,
   onModel,
   disabled,
+  gpu,
+  showBackend = true,
 }: {
   pref: BackendPref;
   onPref: (p: BackendPref) => void;
   model: ModelChoice;
   onModel: (m: ModelChoice) => void;
   disabled?: boolean;
+  /** WebGPU adapter available in this browser (null while checking). */
+  gpu: boolean | null;
+  /** Phones hide the backend choice and always use Auto. */
+  showBackend?: boolean;
 }) {
-  const options = MODEL_OPTIONS.map((o) => (o.value !== 'fast' && pref === 'wasm' ? { ...o, disabled: true, detail: 'Needs the GPU backend' } : o));
+  const options = MODEL_OPTIONS.map((o) => {
+    if (o.value === 'fast') return o;
+    if (gpu === false) return { ...o, disabled: true, detail: 'Not available in this browser (no WebGPU)' };
+    if (pref === 'wasm') return { ...o, disabled: true, detail: 'Needs the GPU backend' };
+    return o;
+  });
   return (
     <>
       <OptionGroup name="model" legend="Model" options={options} value={model} onChange={onModel} disabled={disabled} />
-      <OptionGroup name="backend" legend="Backend" options={BACKEND_OPTIONS} value={pref} onChange={onPref} disabled={disabled} />
+      {showBackend && <OptionGroup name="backend" legend="Backend" options={BACKEND_OPTIONS} value={pref} onChange={onPref} disabled={disabled} />}
     </>
   );
 }

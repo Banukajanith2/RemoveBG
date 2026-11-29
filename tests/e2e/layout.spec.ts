@@ -57,3 +57,11 @@ for (const vp of [{ width: 320, height: 700 }, { width: 357, height: 771 }, { wi
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }
+
+test('phones get no backend choice (Auto is used)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.setInputFiles('#file-input', 'tests/fixtures/landscape-1920x1080.jpg');
+  await expect(page.getByRole('group', { name: 'Model' })).toBeVisible();
+  await expect(page.getByText('Backend', { exact: true })).toHaveCount(0);
+});
