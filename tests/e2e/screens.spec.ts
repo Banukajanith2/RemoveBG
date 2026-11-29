@@ -19,7 +19,13 @@ for (const [name, viewport, scheme] of [
     await page.setViewportSize(viewport);
     await page.goto('/?backend=wasm');
     await page.screenshot({ path: `test-results/screens/${name}-hero.png` });
+    await page.setInputFiles('#file-input', PHOTO);
+    await page.getByRole('button', { name: 'Remove background' }).waitFor();
+    await page.screenshot({ path: `test-results/screens/${name}-loaded.png`, fullPage: true });
+    await page.goto('/?backend=wasm');
     await uploadAndCut(page, PHOTO);
     await page.screenshot({ path: `test-results/screens/${name}-result.png`, fullPage: true });
+    await page.goto('/about/');
+    await page.screenshot({ path: `test-results/screens/${name}-about.png`, fullPage: true });
   });
 }

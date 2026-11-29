@@ -54,3 +54,33 @@ test('real photo (local only): subject kept, sky removed', async ({ page }) => {
   await setColor(page, '#e0322b');
   await writeFile('test-results/local-on-red.png', (await downloadPng(page, 'Download with color')).bytes);
 });
+
+test('About page is reachable and lists the model license', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Remove background' })).toHaveCount(0); // no photo yet
+  await expect(page.getByText('Settings')).toHaveCount(0); // settings appear only with a photo
+  await expect(page.getByRole('navigation').getByRole('link', { name: 'About' })).toHaveCount(0); // footer only
+  await page.getByRole('contentinfo').getByRole('link', { name: 'About' }).click();
+  await expect(page).toHaveURL(/\/about\/$/);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Private by design');
+  await expect(page.getByRole('cell', { name: 'Apache-2.0' })).toBeVisible();
+  await page.getByRole('link', { name: 'Remove a background' }).click();
+  await expect(page.getByRole('button', { name: 'Choose photo' })).toBeVisible();
+});
+
+for (const vp of [
+  { width: 1920, height: 880 },
+  { width: 1366, height: 657 },
+  { width: 1280, height: 600 },
+  { width: 390, height: 664 },
+]) {
+  test(`home page fits ${vp.width}x${vp.height} without scrolling`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    await page.goto('/');
+    const { scroll, client } = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollHeight,
+      client: document.documentElement.clientHeight,
+    }));
+    expect(scroll).toBeLessThanOrEqual(client);
+  });
+}

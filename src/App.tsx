@@ -4,7 +4,8 @@ import { InferenceClient, WorkerFailure, chooseFlavor } from './state/client';
 import { baseName, decodeFile, fullCopy, hexToRgb, modelInputCopy, type SourceImage } from './state/image';
 import { BeforeAfter, type MaskData } from './ui/BeforeAfter';
 import { PageDrop, Pickers } from './ui/Pickers';
-import { AboutLicenses, PerfReadout, Settings } from './ui/Panels';
+import { PerfReadout, Settings } from './ui/Panels';
+import { SiteFooter, SiteHeader } from './ui/Chrome';
 import type { AlphaMode } from './core/mask/upscale';
 import type { BackendInfo, BackendPref, Progress, SelfTestOutcome, Timings, WorkerError } from './worker/protocol';
 
@@ -19,8 +20,6 @@ export type Status =
   | { kind: 'exported'; width: number; height: number; file: string }
   | { kind: 'error'; message: string };
 
-const REPO_URL = 'https://github.com/Banukajanith2/RemoveBG';
-const AUTHOR_URL = 'https://github.com/Banukajanith2';
 const params = new URLSearchParams(location.search);
 const SHOW_PERF = import.meta.env.DEV || params.has('perf');
 const MODEL_OVERRIDE = params.get('model') ?? undefined;
@@ -184,7 +183,7 @@ export function App() {
     } catch {
       // probe is advisory only
     }
-    await removeBackground(img);
+    // No auto-run: the user can pick settings first, then press Remove background.
   };
 
   const onPref = (p: BackendPref) => {
@@ -238,27 +237,15 @@ export function App() {
     }
   };
 
-  const busy = ['loaded', 'preparing', 'downloading', 'running', 'exporting'].includes(status.kind);
+  const busy = ['preparing', 'downloading', 'running', 'exporting'].includes(status.kind);
   const onPickError = (message: string) => setStatus({ kind: 'error', message });
 
   return (
     <div className="app" data-state={status.kind} data-runs={runs}>
       <PageDrop onFile={onFile} />
-      <header className="top">
-        <a className="wordmark" href="./" aria-label="RemoveBG home">
-          remove<span>bg</span>
-        </a>
-        <div className="top-right">
-          <span className="badge" title="Nothing is uploaded">
-            <LockIcon /> On-device
-          </span>
-          <a className="icon-link" href={REPO_URL} target="_blank" rel="noreferrer noopener" aria-label="Source code on GitHub" title="Source code on GitHub">
-            <GitHubMark />
-          </a>
-        </div>
-      </header>
+      <SiteHeader current="home" />
 
-      <main>
+      <main className={image ? 'main-work' : 'main-home'}>
         {!image ? (
           <section className="hero">
             <h1>
@@ -279,18 +266,29 @@ export function App() {
                 {busy && <BusyOverlay status={status} />}
               </div>
               <div className="card-bar">
-                <button type="button" className="pill solid grow" onClick={() => exportAs('cutout')} disabled={!mask || busy} aria-label="Download PNG">
-                  Download<span className="hide-sm"> PNG</span>
-                </button>
-                <button type="button" className="round" onClick={() => exportAs('mask')} disabled={!mask || busy} aria-label="Download mask" title="Download mask">
-                  <MaskIcon />
-                </button>
-                <label className="round swatch" title="Background color" style={{ '--swatch': color } as React.CSSProperties}>
-                  <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Background color" disabled={!mask || busy} />
-                </label>
-                <button type="button" className="round" onClick={() => exportAs('solid')} disabled={!mask || busy} aria-label="Download with color" title="Download with the chosen background color">
-                  <FillIcon />
-                </button>
+                {!mask ? (
+                  <button type="button" className="pill solid grow" onClick={() => removeBackground(image)} disabled={busy}>
+                    Remove background
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" className="pill solid grow" onClick={() => exportAs('cutout')} disabled={busy} aria-label="Download PNG">
+                      Download<span className="hide-sm"> PNG</span>
+                    </button>
+                    <button type="button" className="round" onClick={() => exportAs('mask')} disabled={busy} aria-label="Download mask" title="Download mask">
+                      <MaskIcon />
+                    </button>
+                    <label className="round swatch" title="Background color" style={{ '--swatch': color } as React.CSSProperties}>
+                      <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Background color" disabled={busy} />
+                    </label>
+                    <button type="button" className="round" onClick={() => exportAs('solid')} disabled={busy} aria-label="Download with color" title="Download with the chosen background color">
+                      <FillIcon />
+                    </button>
+                    <button type="button" className="round" onClick={() => removeBackground(image)} disabled={busy} aria-label="Run again" title="Run again with the current settings">
+                      <RedoIcon />
+                    </button>
+                  </>
+                )}
                 <button type="button" className="round" onClick={clear} aria-label="Close photo" title="Close photo">
                   <CloseIcon />
                 </button>
@@ -309,26 +307,15 @@ export function App() {
           </section>
         )}
 
-        <div className="panels">
-          <Settings pref={pref} onPref={onPref} info={info} />
-          <AboutLicenses />
-          {SHOW_PERF && <PerfReadout timings={timings} memory={memory} />}
-        </div>
+        {(image || (SHOW_PERF && Object.keys(timings).length > 0)) && (
+          <div className="panels">
+            {image && <Settings pref={pref} onPref={onPref} info={info} />}
+            {SHOW_PERF && <PerfReadout timings={timings} memory={memory} />}
+          </div>
+        )}
       </main>
 
-      <footer className="footer">
-        <p>Your photos never leave this device. No uploads, no tracking.</p>
-        <p>
-          Built By{' '}
-          <a href={AUTHOR_URL} target="_blank" rel="noreferrer noopener">
-            Banuka Janith
-          </a>
-          <span aria-hidden="true"> · </span>
-          <a href={REPO_URL} target="_blank" rel="noreferrer noopener">
-            Source
-          </a>
-        </p>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }
@@ -362,7 +349,8 @@ function BusyOverlay({ status }: { status: Status }) {
 
 function StatusLine({ status }: { status: Status }) {
   let body: React.ReactNode = null;
-  if (status.kind === 'ready') body = <p>Done. Drag across the image to compare before and after.</p>;
+  if (status.kind === 'loaded') body = <p className="muted">Check the settings below if you like, then press Remove background.</p>;
+  else if (status.kind === 'ready') body = <p>Done. Drag across the image to compare before and after.</p>;
   else if (status.kind === 'exported')
     body = (
       <p data-testid="exported">
@@ -384,14 +372,6 @@ function StatusLine({ status }: { status: Status }) {
 
 const svgProps = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 
-function LockIcon() {
-  return (
-    <svg {...svgProps} width={14} height={14}>
-      <rect x="4" y="11" width="16" height="10" rx="2" />
-      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-    </svg>
-  );
-}
 function MaskIcon() {
   return (
     <svg {...svgProps}>
@@ -408,6 +388,14 @@ function FillIcon() {
     </svg>
   );
 }
+function RedoIcon() {
+  return (
+    <svg {...svgProps}>
+      <path d="M20 11a8 8 0 1 0-2.3 5.7" />
+      <path d="M20 4v7h-7" />
+    </svg>
+  );
+}
 function CloseIcon() {
   return (
     <svg {...svgProps}>
@@ -416,14 +404,3 @@ function CloseIcon() {
   );
 }
 
-/** GitHub mark, inline so the page makes no third-party request. */
-function GitHubMark() {
-  return (
-    <svg viewBox="0 0 16 16" width="24" height="24" aria-hidden="true" focusable="false">
-      <path
-        fill="currentColor"
-        d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"
-      />
-    </svg>
-  );
-}

@@ -11,11 +11,13 @@ export async function waitForState(page: Page, state: string, timeout = 200_000)
   }
 }
 
-/** Uploads a photo. The cut-out starts automatically; resolves when it is ready. */
+/** Uploads a photo, presses Remove background, and resolves when the new cut-out is ready. */
 export async function uploadAndCut(page: Page, file: string) {
   const app = page.locator('.app');
   const before = Number((await app.getAttribute('data-runs')) ?? 0);
   await page.setInputFiles('#file-input', file);
+  await waitForState(page, 'loaded');
+  await page.getByRole('button', { name: 'Remove background' }).click();
   // Wait for a NEW completed run, not the previous one.
   await expect(async () => {
     const state = await app.getAttribute('data-state');

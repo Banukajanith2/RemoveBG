@@ -1,7 +1,5 @@
-import { DEFAULT_CUTOUT_MODEL, MODELS, SOURCES, getModel } from '../models/manifest';
+import { getModel } from '../models/manifest';
 import type { BackendInfo, BackendPref, Timings } from '../worker/protocol';
-
-const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
 
 export function Settings({
   pref,
@@ -13,7 +11,7 @@ export function Settings({
   info: BackendInfo | null;
 }) {
   return (
-    <details className="panel">
+    <details className="panel" open>
       <summary>Settings</summary>
       <div className="panel-body">
         <label className="field">
@@ -56,64 +54,6 @@ export function Settings({
             {n}
           </p>
         ))}
-      </div>
-    </details>
-  );
-}
-
-export function AboutLicenses() {
-  const shipped = new Set(Object.values(DEFAULT_CUTOUT_MODEL));
-  return (
-    <details className="panel">
-      <summary>About / Licenses</summary>
-      <div className="panel-body">
-        <p>
-          Everything runs on your device. Your photos are never uploaded, stored, or sent anywhere. Models are
-          downloaded once from this site and cached in your browser.
-        </p>
-        <table className="licenses">
-          <thead>
-            <tr>
-              <th scope="col">Model</th>
-              <th scope="col">License</th>
-              <th scope="col">Size</th>
-              <th scope="col">Source</th>
-            </tr>
-          </thead>
-          <tbody>
-            {MODELS.filter((m) => shipped.has(m.id)).map((m) => {
-              const src = m.origin.kind === 'built' ? SOURCES.find((s) => s.id === (m.origin as { from: string }).from) : null;
-              return (
-                <tr key={m.id}>
-                  <td>
-                    {m.label}
-                    <div className="muted small">{m.changes}</div>
-                  </td>
-                  <td>{m.license}</td>
-                  <td>{mb(m.bytes)}</td>
-                  <td className="small">
-                    <a href={m.upstream} rel="noreferrer noopener" target="_blank">
-                      {m.upstream.replace('https://', '')}
-                    </a>
-                    {src && <div className="muted">converted from {src.url.replace('https://', '')}</div>}
-                  </td>
-                </tr>
-              );
-            })}
-            <tr>
-              <td>onnxruntime-web 1.31.1 (inference engine)</td>
-              <td>MIT</td>
-              <td>15 to 29 MB</td>
-              <td className="small">github.com/microsoft/onnxruntime</td>
-            </tr>
-            <tr>
-              <td>React 19</td>
-              <td>MIT</td>
-              <td>small</td>
-              <td className="small">github.com/facebook/react</td>
-            </tr>
-          </tbody>
-        </table>
       </div>
     </details>
   );
