@@ -45,3 +45,39 @@ for (const [backend, model] of CONFIGS) {
     expect(true).toBe(true);
   });
 }
+
+test('webgpu sam encoder', async ({ page }) => {
+  mkdirSync('test-results', { recursive: true });
+  let line = '=== webgpu sam';
+  try {
+    await page.goto('/?backend=webgpu&perf=1');
+    await page.setInputFiles('#file-input', PHOTO);
+    await page.getByRole('tab', { name: 'Select regions' }).click();
+    await expect(page.locator('.app')).toHaveAttribute('data-state', /selecting|error/, { timeout: 200_000 });
+    const box = (await page.getByTestId('region-editor').boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.1);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.12, { steps: 15 });
+    await page.mouse.up();
+    await expect.poll(async () => Number(await page.locator('.app').getAttribute('data-decodes')), { timeout: 60_000 }).toBeGreaterThan(0);
+    const perf = (await page.getByTestId('perf').innerText()).replace(/\n(\d)/g, ' $1').split('\n').slice(1).join(', ');
+    const notes = await page.locator('.settings .note').allTextContents();
+    line += `\n  perf: ${perf}\n  notes: ${notes.join(' | ') || 'none (encoder on WebGPU)'}`;
+  } catch (e) {
+    line += ` | FAILED: ${(e as Error).message.split('\n')[0]}`;
+  }
+  appendFileSync(OUT, line + '\n');
+});
+
+test('fast gpu option loads the fp16 model on WebGPU', async ({ page }) => {
+  mkdirSync('test-results', { recursive: true });
+  await page.goto('/?backend=webgpu&perf=1');
+  await page.setInputFiles('#file-input', PHOTO);
+  await page.locator('input[value="fast-gpu"]').check();
+  await page.getByRole('button', { name: 'Remove background' }).click();
+  await expect(page.locator('.app')).toHaveAttribute('data-state', /ready|error/, { timeout: 200_000 });
+  const line = await page.locator('#model-help').textContent();
+  const perf = (await page.getByTestId('perf').innerText()).replace(/\n(\d)/g, ' $1').split('\n').slice(1).join(', ');
+  appendFileSync(OUT, `=== fast gpu option\n  ${line}\n  ${perf}\n`);
+  expect(line).toContain('fp16');
+});

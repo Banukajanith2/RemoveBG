@@ -25,6 +25,15 @@ for (const [name, viewport, scheme] of [
     await page.goto('/?backend=wasm');
     await uploadAndCut(page, PHOTO);
     await page.screenshot({ path: `test-results/screens/${name}-result.png`, fullPage: true });
+    await page.getByRole('tab', { name: 'Select regions' }).click();
+    await page.locator('.app[data-state="selecting"]').waitFor({ timeout: 200_000 });
+    const box = (await page.getByTestId('region-editor').boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.1);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.12, { steps: 12 });
+    await page.mouse.up();
+    await page.getByRole('button', { name: 'Confirm region' }).waitFor();
+    await page.screenshot({ path: `test-results/screens/${name}-regions.png`, fullPage: true });
     await page.goto('/about/');
     await page.screenshot({ path: `test-results/screens/${name}-about.png`, fullPage: true });
   });
