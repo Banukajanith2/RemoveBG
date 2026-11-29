@@ -260,7 +260,8 @@ export function App() {
         ) : (
           <section className="work">
             <Pickers onFile={onFile} onError={onPickError} size="small" />
-            <div className="card" style={{ width: `min(100%, 880px, calc(62vh * ${image.width / image.height}))` }}>
+            <div className="card split" style={{ '--aspect': image.width / image.height } as React.CSSProperties}>
+              <div className="card-main">
               <div className="card-stage">
                 <BeforeAfter image={image} mask={mask} />
                 {busy && <BusyOverlay status={status} />}
@@ -293,6 +294,8 @@ export function App() {
                   <CloseIcon />
                 </button>
               </div>
+              </div>
+              <Settings pref={pref} onPref={onPref} info={info} disabled={busy} hint={!busy && <StatusLine status={status} />} />
             </div>
             <p className="meta" data-testid="image-size">
               {image.name}, {image.width} x {image.height}
@@ -303,14 +306,12 @@ export function App() {
                 {oversize.width} x {oversize.height}, the largest size supported here.
               </p>
             )}
-            {!busy && <StatusLine status={status} />}
           </section>
         )}
 
-        {(image || (SHOW_PERF && Object.keys(timings).length > 0)) && (
+        {SHOW_PERF && Object.keys(timings).length > 0 && (
           <div className="panels">
-            {image && <Settings pref={pref} onPref={onPref} info={info} />}
-            {SHOW_PERF && <PerfReadout timings={timings} memory={memory} />}
+            <PerfReadout timings={timings} memory={memory} />
           </div>
         )}
       </main>
@@ -349,7 +350,7 @@ function BusyOverlay({ status }: { status: Status }) {
 
 function StatusLine({ status }: { status: Status }) {
   let body: React.ReactNode = null;
-  if (status.kind === 'loaded') body = <p className="muted">Check the settings below if you like, then press Remove background.</p>;
+  if (status.kind === 'loaded') body = <p className="muted">Pick your settings, then press Remove background.</p>;
   else if (status.kind === 'ready') body = <p>Done. Drag across the image to compare before and after.</p>;
   else if (status.kind === 'exported')
     body = (

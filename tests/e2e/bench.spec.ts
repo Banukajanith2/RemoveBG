@@ -34,7 +34,7 @@ for (const [backend, model] of CONFIGS) {
       await uploadAndCut(page, PHOTO); // warm run, same session
       const warm = fmt(await page.getByTestId('perf').innerText());
       const active = await page.getByTestId('active-backend').textContent();
-      const notes = await page.locator('.panel .note').allTextContents();
+      const notes = await page.locator('.settings .note').allTextContents();
       const backendLine = await page.locator('#model-help').textContent();
       line += ` | active=${active} | ${backendLine}\n  first: ${first}\n  warm:  ${warm}\n  notes: ${notes.join(' | ') || 'none'}`;
     } catch (e) {
