@@ -613,7 +613,6 @@ export function App() {
                       className="pill solid grow pill-two"
                       onClick={() => exportAs('cutout')}
                       disabled={busy || !final}
-                      aria-label={`Download full quality PNG, ${image.width} x ${image.height}`}
                     >
                       <span>Download full quality</span>
                       <span className="pill-sub">

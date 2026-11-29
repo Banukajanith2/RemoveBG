@@ -55,6 +55,7 @@ export function Pickers({
       <input
         ref={input}
         id="file-input"
+        aria-label="Choose a photo"
         type="file"
         accept="image/*"
         className="visually-hidden"
