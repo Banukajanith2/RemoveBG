@@ -1,0 +1,12 @@
+# Python 3.12.16 (managed by uv: python -m uv venv --python 3.12 scripts/.venv)
+# Install: python -m uv pip install --python scripts/.venv/Scripts/python.exe -r scripts/requirements.txt
+flatbuffers==25.12.19
+ml-dtypes==0.7.0
+numpy==2.5.5
+onnx==1.23.2
+onnxconverter-common==1.16.0
+onnxruntime==1.32.0
+packaging==26.4
+pillow==13.0.0
+protobuf==7.36.2
+typing-extensions==4.16.0
